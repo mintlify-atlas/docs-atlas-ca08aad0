@@ -1,0 +1,213 @@
+---
+title: "Configuring tests with .runsettings"
+description: "Use a .runsettings file to configure MSTest adapter behavior including parallelism, timeouts, deployment, and trace capture."
+---
+
+A `.runsettings` file is an XML configuration file that controls how the test runner discovers and executes tests. You pass it to `dotnet test` or Visual Studio to apply settings consistently across your test run without modifying source code.
+
+## Passing a .runsettings file
+
+<Tabs>
+  <Tab title="dotnet test">
+    ```bash
+    dotnet test --settings my.runsettings
+    ```
+  </Tab>
+  <Tab title="vstest.console">
+    ```bash
+    vstest.console.exe MyTests.dll /settings:my.runsettings
+    ```
+  </Tab>
+  <Tab title="Visual Studio">
+    In Visual Studio, go to **Test** > **Configure Run Settings** > **Select Solution Wide runsettings File** and browse to your `.runsettings` file.
+
+    Alternatively, place a `.runsettings` file in your solution root directory — Visual Studio automatically discovers it.
+  </Tab>
+</Tabs>
+
+You can also pass individual settings inline without a file using the `--` syntax:
+
+```bash
+dotnet test -- MSTest.Parallelize.Workers=4 MSTest.Parallelize.Scope=MethodLevel
+```
+
+## MSTest settings reference
+
+All MSTest-specific settings live inside the `<MSTest>` element (or its alias `<MSTestV2>`).
+
+### Parallelization
+
+Controls in-assembly parallel execution. See [Parallel test execution](/mstest/configuration/parallel-execution) for the full guide.
+
+```xml
+<MSTest>
+  <Parallelize>
+    <Workers>4</Workers>
+    <Scope>ClassLevel</Scope>
+  </Parallelize>
+</MSTest>
+```
+
+| Element | Values | Default | Description |
+|---------|--------|---------|-------------|
+| `Workers` | `0` or positive integer | `0` (auto) | Number of parallel threads. `0` uses the processor count. |
+| `Scope` | `ClassLevel`, `MethodLevel` | `ClassLevel` | Unit of work handed to each thread. |
+
+To disable parallelization globally (overrides any assembly-level `[Parallelize]` attribute):
+
+```xml
+<RunConfiguration>
+  <DisableParallelization>true</DisableParallelization>
+</RunConfiguration>
+```
+
+### Timeouts
+
+All timeout values are in milliseconds. A value of `0` means no timeout.
+
+```xml
+<MSTest>
+  <TestTimeout>30000</TestTimeout>
+  <AssemblyInitializeTimeout>60000</AssemblyInitializeTimeout>
+  <AssemblyCleanupTimeout>60000</AssemblyCleanupTimeout>
+  <ClassInitializeTimeout>30000</ClassInitializeTimeout>
+  <ClassCleanupTimeout>30000</ClassCleanupTimeout>
+  <TestInitializeTimeout>5000</TestInitializeTimeout>
+  <TestCleanupTimeout>5000</TestCleanupTimeout>
+</MSTest>
+```
+
+| Element | Description |
+|---------|-------------|
+| `TestTimeout` | Global timeout for each individual test method. |
+| `AssemblyInitializeTimeout` | Timeout for `[AssemblyInitialize]` methods. |
+| `AssemblyCleanupTimeout` | Timeout for `[AssemblyCleanup]` methods. |
+| `ClassInitializeTimeout` | Timeout for `[ClassInitialize]` methods. |
+| `ClassCleanupTimeout` | Timeout for `[ClassCleanup]` methods. |
+| `TestInitializeTimeout` | Timeout for `[TestInitialize]` methods. |
+| `TestCleanupTimeout` | Timeout for `[TestCleanup]` methods. |
+
+Set `CooperativeCancellationTimeout` to `true` to propagate cancellation via `CancellationToken` instead of hard-aborting the thread:
+
+```xml
+<MSTest>
+  <CooperativeCancellationTimeout>true</CooperativeCancellationTimeout>
+</MSTest>
+```
+
+### Deployment
+
+Controls whether test files are copied to a deployment directory before the run.
+
+```xml
+<MSTest>
+  <DeploymentEnabled>true</DeploymentEnabled>
+  <DeleteDeploymentDirectoryAfterTestRunIsComplete>true</DeleteDeploymentDirectoryAfterTestRunIsComplete>
+</MSTest>
+```
+
+| Element | Default | Description |
+|---------|---------|-------------|
+| `DeploymentEnabled` | `true` | When `false`, files decorated with `[DeploymentItem]` are not deployed. |
+| `DeleteDeploymentDirectoryAfterTestRunIsComplete` | `true` | Cleans up the deployment directory after the run. Set to `false` to inspect deployed files. |
+
+### Trace output
+
+```xml
+<MSTest>
+  <CaptureTraceOutput>true</CaptureTraceOutput>
+</MSTest>
+```
+
+When `true` (the default), output written via `Console.Write`, `Debug.Write`, and `Trace.Write` inside a test is captured and attached to the test result. Set to `false` to let output pass through to the console without capture.
+
+### Result mapping
+
+```xml
+<MSTest>
+  <MapInconclusiveToFailed>false</MapInconclusiveToFailed>
+  <MapNotRunnableToFailed>true</MapNotRunnableToFailed>
+  <ConsiderEmptyDataSourceAsInconclusive>false</ConsiderEmptyDataSourceAsInconclusive>
+</MSTest>
+```
+
+| Element | Default | Description |
+|---------|---------|-------------|
+| `MapInconclusiveToFailed` | `false` | Treat `Inconclusive` test results as `Failed`. |
+| `MapNotRunnableToFailed` | `true` | Treat tests that could not run (e.g., missing dependencies) as `Failed`. |
+| `ConsiderEmptyDataSourceAsInconclusive` | `false` | Mark data-driven tests as `Inconclusive` when the data source returns no rows. |
+
+### Discovery
+
+```xml
+<MSTest>
+  <TreatDiscoveryWarningsAsErrors>true</TreatDiscoveryWarningsAsErrors>
+</MSTest>
+```
+
+## Complete example
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<RunSettings>
+
+  <!-- VSTest run configuration -->
+  <RunConfiguration>
+    <!-- Max CPU count for test host processes (outer parallelism) -->
+    <MaxCpuCount>1</MaxCpuCount>
+    <!-- Results directory -->
+    <ResultsDirectory>./TestResults</ResultsDirectory>
+    <!-- Disable in-assembly parallelism entirely (overrides [Parallelize] attribute) -->
+    <!-- <DisableParallelization>true</DisableParallelization> -->
+  </RunConfiguration>
+
+  <!-- MSTest adapter settings -->
+  <MSTest>
+
+    <!-- In-assembly parallel execution -->
+    <Parallelize>
+      <Workers>0</Workers>       <!-- 0 = auto (processor count) -->
+      <Scope>ClassLevel</Scope>  <!-- ClassLevel | MethodLevel -->
+    </Parallelize>
+
+    <!-- Global test timeout in milliseconds (0 = no timeout) -->
+    <TestTimeout>30000</TestTimeout>
+
+    <!-- Lifecycle method timeouts in milliseconds -->
+    <AssemblyInitializeTimeout>60000</AssemblyInitializeTimeout>
+    <AssemblyCleanupTimeout>60000</AssemblyCleanupTimeout>
+    <ClassInitializeTimeout>30000</ClassInitializeTimeout>
+    <ClassCleanupTimeout>30000</ClassCleanupTimeout>
+    <TestInitializeTimeout>5000</TestInitializeTimeout>
+    <TestCleanupTimeout>5000</TestCleanupTimeout>
+
+    <!-- Use cooperative cancellation via CancellationToken instead of thread abort -->
+    <CooperativeCancellationTimeout>false</CooperativeCancellationTimeout>
+
+    <!-- Capture Console/Debug/Trace output and attach it to test results -->
+    <CaptureTraceOutput>true</CaptureTraceOutput>
+
+    <!-- Deployment -->
+    <DeploymentEnabled>true</DeploymentEnabled>
+    <DeleteDeploymentDirectoryAfterTestRunIsComplete>true</DeleteDeploymentDirectoryAfterTestRunIsComplete>
+
+    <!-- Result mapping -->
+    <MapInconclusiveToFailed>false</MapInconclusiveToFailed>
+    <MapNotRunnableToFailed>true</MapNotRunnableToFailed>
+    <ConsiderEmptyDataSourceAsInconclusive>false</ConsiderEmptyDataSourceAsInconclusive>
+
+    <!-- Treat test discovery warnings as errors -->
+    <TreatDiscoveryWarningsAsErrors>true</TreatDiscoveryWarningsAsErrors>
+
+  </MSTest>
+
+</RunSettings>
+```
+
+<Tip>
+  You can name the file anything — `.runsettings` is a convention. Pass the exact path using `--settings`.
+</Tip>
+
+<Note>
+  Settings in a `.runsettings` file take precedence over assembly-level attributes such as `[Parallelize]`. Command-line `--` arguments take precedence over the `.runsettings` file.
+</Note>

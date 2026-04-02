@@ -1,0 +1,166 @@
+---
+title: "TRX report"
+description: "Generate TRX (Visual Studio Test Results) XML files from Microsoft.Testing.Platform test runs for import into Visual Studio and Azure DevOps."
+---
+
+TRX is an XML-based test results format understood by Visual Studio's Test Results window, Azure DevOps test result publishing, and many other CI reporting tools. The `Microsoft.Testing.Extensions.TrxReport` extension adds a `--report-trx` flag to your test executable that writes a `.trx` file alongside your test output.
+
+## Installation
+
+```bash
+dotnet add package Microsoft.Testing.Extensions.TrxReport
+```
+
+## Registration
+
+### Automatic (recommended)
+
+When `Microsoft.Testing.Platform.MSBuild` is referenced in the project, the package's `TestingPlatformBuilderHook` registers the extension automatically at build time. No code changes are required.
+
+```csharp
+// Called automatically by Microsoft.Testing.Platform.MSBuild — shown for reference only.
+public static class TestingPlatformBuilderHook
+{
+    public static void AddExtensions(ITestApplicationBuilder testApplicationBuilder, string[] _)
+        => testApplicationBuilder.AddTrxReportProvider();
+}
+```
+
+### Manual
+
+Call `AddTrxReportProvider()` on the builder before `BuildAsync()`:
+
+```csharp
+using Microsoft.Testing.Extensions;
+using Microsoft.Testing.Platform.Builder;
+
+ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args);
+
+builder.RegisterTestFramework(/* ... */);
+builder.AddTrxReportProvider();
+
+using ITestApplication app = await builder.BuildAsync();
+return await app.RunAsync();
+```
+
+`AddTrxReportProvider()` is defined in the `Microsoft.Testing.Extensions` namespace on `TrxReportExtensions`:
+
+```csharp
+public static class TrxReportExtensions
+{
+    public static void AddTrxReportProvider(this ITestApplicationBuilder builder);
+}
+```
+
+## Command-line options
+
+Run `--help` after adding the package to see all available options.
+
+### `--report-trx`
+
+Enables TRX report generation. Without this flag the extension is loaded but produces no output.
+
+```bash
+dotnet run -- --report-trx
+```
+
+The report is written to the current working directory with an auto-generated file name that includes the date, time, and machine name — for example:
+
+```
+TestResults_HOSTNAME_2026-04-02_14-30-00.trx
+```
+
+### `--report-trx-filename <filename>`
+
+Overrides the default file name. The value must end with `.trx` and must not contain a directory path — only the base file name.
+
+```bash
+dotnet run -- --report-trx --report-trx-filename myproject.trx
+```
+
+<Note>
+`--report-trx-filename` requires `--report-trx`. Supplying the filename option alone is a validation error.
+</Note>
+
+<Warning>
+`--report-trx` cannot be combined with `--discover-tests`. TRX generation requires a full test execution.
+</Warning>
+
+## TRX file structure
+
+A `.trx` file is a well-formed XML document. The key elements are:
+
+```xml
+<TestRun name="..." id="..." xmlns="...">
+  <TestDefinitions>
+    <!-- One UnitTest element per discovered test -->
+    <UnitTest name="MyTest" id="...">
+      <TestMethod className="MyNamespace.MyClass" name="MyTest" />
+    </UnitTest>
+  </TestDefinitions>
+
+  <Results>
+    <!-- One UnitTestResult per executed test -->
+    <UnitTestResult testId="..." testName="MyTest"
+                    outcome="Passed"
+                    duration="00:00:00.012" />
+  </Results>
+
+  <ResultSummary outcome="Completed">
+    <Counters total="5" executed="5" passed="4" failed="1" />
+  </ResultSummary>
+</TestRun>
+```
+
+`outcome` values include `Passed`, `Failed`, and `NotExecuted`.
+
+## TRX compare tool
+
+The extension also registers a built-in `trx-compare` tool that diffs two TRX files and reports test outcome changes. Use it to compare a baseline run against a new run:
+
+```bash
+dotnet run -- tool run trx-compare -- baseline.trx current.trx
+```
+
+## Azure DevOps integration
+
+Use the `PublishTestResults` task to upload the `.trx` file after the test step:
+
+```yaml
+# azure-pipelines.yml
+steps:
+  - script: dotnet run --project MyTests -- --report-trx --report-trx-filename results.trx
+    displayName: Run tests
+
+  - task: PublishTestResults@2
+    inputs:
+      testResultsFormat: VSTest
+      testResultsFiles: "**/*.trx"
+      mergeTestResults: true
+    condition: always()
+```
+
+<Tip>
+Set `condition: always()` so the publish step runs even when tests fail, ensuring you always get a report.
+</Tip>
+
+## GitHub Actions integration
+
+```yaml
+# .github/workflows/ci.yml
+- name: Run tests
+  run: dotnet run --project MyTests -- --report-trx --report-trx-filename results.trx
+
+- name: Publish test results
+  uses: dorny/test-reporter@v1
+  if: always()
+  with:
+    name: Test Results
+    path: "**/*.trx"
+    reporter: dotnet-trx
+```
+
+## Related packages
+
+- `Microsoft.Testing.Extensions.TrxReport.Abstractions` — interfaces for extensions that want to add custom properties to TRX reports (for example, `ITrxReportCapability`).
+- `Microsoft.Testing.Extensions.AzureDevOpsReport` — emits per-failure inline annotations directly in Azure DevOps build logs, complementing the TRX report file.

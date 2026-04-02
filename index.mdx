@@ -1,97 +1,96 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "MSTest & Microsoft.Testing.Platform"
+description: "The open-source, cross-platform .NET test framework and lightweight test runner from Microsoft."
 ---
 
-## Setting up
+MSTest is Microsoft's official test framework for .NET. Write tests with expressive attributes, run them with the lightweight Microsoft.Testing.Platform runner, and extend the pipeline with a rich set of built-in extensions.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/mstest/quickstart">
+    Write and run your first MSTest test in under 5 minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Writing Tests" icon="flask" href="/mstest/writing-tests/test-classes-and-methods">
+    Learn about test classes, methods, assertions, and data-driven tests.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Testing Platform" icon="microchip" href="/platform/introduction">
+    Explore Microsoft.Testing.Platform, the lightweight VSTest alternative.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Extensions" icon="puzzle-piece" href="/platform/extensions/overview">
+    Add TRX reports, retry logic, crash dumps, and OpenTelemetry.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Get started with MSTest
 
-Everything you need to create world-class documentation.
+<Steps>
+  <Step title="Install the NuGet packages">
+    Add the MSTest meta-package to your test project. It pulls in the framework, adapter, and analyzers.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+    ```bash
+    dotnet add package MSTest
+    ```
+  </Step>
+  <Step title="Write your first test">
+    Decorate a class with `[TestClass]` and a method with `[TestMethod]`.
 
-## Need inspiration?
+    ```csharp MyTests.cs
+    using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+    [TestClass]
+    public class CalculatorTests
+    {
+        [TestMethod]
+        public void Add_TwoNumbers_ReturnsSum()
+        {
+            int result = 1 + 2;
+            Assert.AreEqual(3, result);
+        }
+    }
+    ```
+  </Step>
+  <Step title="Run your tests">
+    Use the .NET CLI to execute your tests.
+
+    ```bash
+    dotnet test
+    ```
+  </Step>
+</Steps>
+
+## What's included
+
+<CardGroup cols={2}>
+  <Card title="Attributes" icon="tag" href="/mstest/writing-tests/test-classes-and-methods">
+    `[TestClass]`, `[TestMethod]`, `[DataRow]`, `[Ignore]`, `[Retry]`, and more — all the building blocks for expressive tests.
+  </Card>
+  <Card title="Assertions" icon="check-double" href="/mstest/writing-tests/assertions">
+    `Assert`, `CollectionAssert`, and `StringAssert` classes with rich failure messages.
+  </Card>
+  <Card title="Data-Driven Tests" icon="table" href="/mstest/writing-tests/data-driven-tests">
+    Parameterize tests with `[DataRow]`, `[DynamicData]`, and custom `ITestDataSource` implementations.
+  </Card>
+  <Card title="Lifecycle Hooks" icon="arrows-rotate" href="/mstest/writing-tests/lifecycle-hooks">
+    Control setup and teardown at the assembly, class, and method level.
+  </Card>
+  <Card title="Parallel Execution" icon="bolt" href="/mstest/configuration/parallel-execution">
+    Run tests in parallel at the assembly or class level with `[Parallelize]`.
+  </Card>
+  <Card title="Roslyn Analyzers" icon="magnifying-glass-chart" href="/mstest/analyzers/overview">
+    Catch common test authoring mistakes at compile time with MSTest.Analyzers.
+  </Card>
+</CardGroup>
+
+## NuGet packages
+
+| Package | Description |
+|---|---|
+| `MSTest` | Meta-package — references all recommended MSTest packages |
+| `MSTest.TestFramework` | Core attributes and assertion classes |
+| `MSTest.TestAdapter` | Test discovery and execution adapter |
+| `MSTest.Analyzers` | Roslyn analyzers and code fixes |
+| `MSTest.Sdk` | MSBuild Project SDK for simplified project structure |
+| `Microsoft.Testing.Platform` | Lightweight test runner (embedded in test executables) |
+
+<Tip>
+  If you are starting a new project, use the `MSTest` meta-package — it brings in everything you need with a single reference.
+</Tip>

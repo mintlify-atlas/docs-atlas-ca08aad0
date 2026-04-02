@@ -1,0 +1,174 @@
+---
+title: "MSTest.Sdk — project SDK"
+description: "MSTest.Sdk is an MSBuild project SDK that removes boilerplate from test projects by automatically bringing in MSTest packages, the test adapter, and testing platform extensions."
+---
+
+`MSTest.Sdk` is a custom MSBuild project SDK. Instead of listing individual `PackageReference` items for `MSTest.TestFramework`, `MSTest.TestAdapter`, and related packages, you declare the SDK once and it wires everything together.
+
+## Minimal project file
+
+```xml
+<Project Sdk="MSTest.Sdk/3.8.3">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>
+```
+
+That is the entire `.csproj` for a fully functional MSTest project. No `PackageReference` entries are required.
+
+## Before and after
+
+<CodeGroup>
+
+```xml Before (classic project file)
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MSTest.TestFramework" Version="3.8.3" />
+    <PackageReference Include="MSTest.TestAdapter" Version="3.8.3" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="1.5.3" />
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" Version="17.13.1" />
+  </ItemGroup>
+
+</Project>
+```
+
+```xml After (MSTest.Sdk)
+<Project Sdk="MSTest.Sdk/3.8.3">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>
+```
+
+</CodeGroup>
+
+## What the SDK brings in automatically
+
+When `IsTestApplication` is `true` (the default for non-.NET Standard targets), the SDK adds:
+
+| Package | Purpose |
+|---------|---------|
+| `MSTest.TestFramework` | Core test attributes and assertion library |
+| `MSTest.TestAdapter` | Test discovery and execution adapter |
+| `Microsoft.Testing.Extensions.TrxReport` | TRX report generation |
+| `Microsoft.Testing.Extensions.CodeCoverage` | Code coverage collection |
+
+The SDK sets `OutputType` to `Exe` so the test project can run as a self-contained executable using the Microsoft Testing Platform runner.
+
+<Note>
+  The SDK defaults to the **Microsoft Testing Platform** runner (`EnableMSTestRunner=true`). To keep using the classic VSTest runner, set `<UseVSTest>true</UseVSTest>`.
+</Note>
+
+## Supported platforms
+
+- .NET 4.6.2 and later
+- .NET 8.0 and later
+- .NET 8.0 Windows 18362+ (WinUI)
+- UWP 10.0.16299
+- UWP 10.0.17763 with .NET 9+
+
+## MSBuild properties
+
+### Runner selection
+
+| Property | Default | Description |
+|----------|---------|-------------|
+| `UseVSTest` | `false` | Use the classic VSTest runner instead of the Microsoft Testing Platform runner. |
+| `IsTestApplication` | `true` | Produce a runnable test executable. Set to `false` for test libraries that are not executed directly. |
+
+### Testing extensions profile
+
+`TestingExtensionsProfile` controls which testing extensions are automatically referenced.
+
+| Value | Extensions included |
+|-------|-------------------|
+| `Default` | TRX report, code coverage |
+| `AllMicrosoft` | All of the above plus hot reload, retry, crash dump, hang dump, Azure DevOps report, Fakes |
+| `None` | No extensions |
+
+```xml
+<Project Sdk="MSTest.Sdk/3.8.3">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <TestingExtensionsProfile>AllMicrosoft</TestingExtensionsProfile>
+  </PropertyGroup>
+</Project>
+```
+
+### Opting out of individual extensions
+
+Set the corresponding `Enable*` property to `false` to exclude a specific extension even when the profile would include it:
+
+```xml
+<PropertyGroup>
+  <!-- Disable code coverage even in the Default profile -->
+  <EnableMicrosoftTestingExtensionsCodeCoverage>false</EnableMicrosoftTestingExtensionsCodeCoverage>
+
+  <!-- Disable TRX report generation -->
+  <EnableMicrosoftTestingExtensionsTrxReport>false</EnableMicrosoftTestingExtensionsTrxReport>
+</PropertyGroup>
+```
+
+Available opt-out properties:
+
+| Property | Controls |
+|----------|---------|
+| `EnableMicrosoftTestingExtensionsCodeCoverage` | Code coverage |
+| `EnableMicrosoftTestingExtensionsTrxReport` | TRX report |
+| `EnableMicrosoftTestingExtensionsHotReload` | Hot reload (`AllMicrosoft` profile only) |
+| `EnableMicrosoftTestingExtensionsRetry` | Retry (`AllMicrosoft` profile only) |
+| `EnableMicrosoftTestingExtensionsCrashDump` | Crash dump (`AllMicrosoft` profile only) |
+| `EnableMicrosoftTestingExtensionsHangDump` | Hang dump (`AllMicrosoft` profile only) |
+| `EnableMicrosoftTestingExtensionsAzureDevOpsReport` | Azure DevOps report (`AllMicrosoft` profile only) |
+| `EnableMicrosoftTestingExtensionsFakes` | Fakes (`AllMicrosoft` profile only) |
+
+### Optional features
+
+```xml
+<PropertyGroup>
+  <!-- Enable Aspire integration testing -->
+  <EnableAspireTesting>true</EnableAspireTesting>
+
+  <!-- Enable Playwright end-to-end testing -->
+  <EnablePlaywright>true</EnablePlaywright>
+</PropertyGroup>
+```
+
+### Native AOT
+
+When `PublishAot` is `true`, the SDK switches to the NativeAOT-compatible targets automatically — no manual changes required.
+
+## Using Central Package Management
+
+If your repository uses [Central Package Management](https://learn.microsoft.com/nuget/consume-packages/central-package-management) (`Directory.Packages.props`), the SDK uses `VersionOverride` attributes internally so it won't conflict with CPM. You can still override individual package versions:
+
+```xml
+<Project Sdk="MSTest.Sdk/3.8.3">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- Pin the platform version independently of the SDK version -->
+    <MicrosoftTestingPlatformVersion>1.5.3</MicrosoftTestingPlatformVersion>
+  </PropertyGroup>
+</Project>
+```
+
+<Tip>
+  When migrating a large repository, teams can gradually adopt `MSTest.Sdk` one project at a time. Existing projects that still declare MSTest packages directly continue to work alongside SDK-style projects.
+</Tip>

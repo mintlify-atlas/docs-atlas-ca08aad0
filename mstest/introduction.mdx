@@ -1,0 +1,93 @@
+---
+title: "Introduction to MSTest"
+description: "Learn what MSTest is, why to use it, and what NuGet packages make up the framework."
+---
+
+MSTest is Microsoft's open-source, cross-platform test framework for .NET applications. It lets you write unit tests, run them through Test Explorer or the CLI, organize them into test suites, and follow red-green-refactor workflows. MSTest targets .NET Framework, .NET Core, .NET, UWP, and WinUI on Windows, Linux, and macOS.
+
+## Background
+
+MSTest V2 was introduced as a fully supported, open-source rewrite of the original MSTest V1 framework shipped with Visual Studio. The key goals of V2 were:
+
+- Make the framework available as NuGet packages decoupled from Visual Studio releases
+- Open-source the implementation at [github.com/microsoft/testfx](https://github.com/microsoft/testfx)
+- Support cross-platform execution on .NET Core and .NET
+- Enable extensibility through attributes, custom data sources, and custom assertions
+
+The repository is also home to **Microsoft.Testing.Platform**, a lightweight alternative to VSTest that can serve as the test execution host for MSTest projects.
+
+## Why use MSTest
+
+<CardGroup cols={2}>
+  <Card title="First-party support" icon="shield-check">
+    MSTest is developed and maintained by Microsoft. It ships as part of the .NET ecosystem and receives updates alongside each .NET release.
+  </Card>
+  <Card title="Cross-platform" icon="globe">
+    Tests run on Windows, Linux, and macOS. Target .NET Framework 4.6.2+, .NET 8.0+, UWP 10.0.16299+, and WinUI 3 with no platform-specific configuration.
+  </Card>
+  <Card title="IDE integration" icon="layout-panel-left">
+    Full Test Explorer support in Visual Studio and Visual Studio Code. Tests are discovered automatically without additional tooling.
+  </Card>
+  <Card title="Roslyn analyzers" icon="search-code">
+    The MSTest.Analyzers package provides static analysis rules that catch common test authoring mistakes at build time, before tests are even run.
+  </Card>
+  <Card title="Flexible runners" icon="play">
+    Run tests with `dotnet test` through VSTest, or opt into the faster Microsoft.Testing.Platform runner via `EnableMSTestRunner`. Both are supported.
+  </Card>
+  <Card title="Rich assertions" icon="check-square">
+    Built-in `Assert`, `StringAssert`, and `CollectionAssert` classes cover equality, exceptions, collections, strings, and type checks out of the box.
+  </Card>
+</CardGroup>
+
+## NuGet packages
+
+MSTest is distributed as a set of NuGet packages. You can reference the meta-package for the recommended defaults, or pick individual packages for more control.
+
+| Package | Description |
+|---------|-------------|
+| `MSTest` | Meta-package that references all recommended MSTest packages. The simplest way to get started. |
+| `MSTest.TestFramework` | Core framework libraries for writing tests: attributes, assertions, and extensibility APIs. |
+| `MSTest.TestAdapter` | Adapter that integrates with VSTest and Visual Studio to discover and run tests. |
+| `MSTest.Analyzers` | Roslyn analyzers and code fixes that surface test authoring issues as build-time diagnostics. |
+| `MSTest.Sdk` | An MSBuild Project SDK that replaces `Microsoft.NET.Sdk` and pulls in all required MSTest packages automatically, simplifying project files. |
+
+### MSTest (meta-package)
+
+The `MSTest` meta-package is the recommended starting point. It pulls in `MSTest.TestFramework`, `MSTest.TestAdapter`, and `MSTest.Analyzers` in one reference:
+
+```xml
+<PackageReference Include="MSTest" Version="3.*" />
+```
+
+### MSTest.Sdk
+
+`MSTest.Sdk` goes further by acting as an MSBuild Project SDK. Declaring `Sdk="MSTest.Sdk"` on your project replaces the standard `Microsoft.NET.Sdk` and automatically brings in the right packages and runner configuration:
+
+```xml
+<Project Sdk="MSTest.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+</Project>
+```
+
+This is the most concise project format available. See [Installation](/mstest/installation) for the full breakdown of each approach.
+
+## Platform support
+
+| Platform | Supported versions |
+|----------|--------------------|
+| .NET | 8.0+ |
+| .NET Framework | 4.6.2+ |
+| UWP | 10.0.16299, 10.0.17763 (with .NET 9+) |
+| WinUI | .NET 8.0 Windows 10.0.18362+ |
+
+Tests run on Windows, Linux, and macOS for .NET and .NET Framework targets. UWP and WinUI targets require Windows.
+
+## Next steps
+
+<Card title="Quickstart" icon="rocket" href="/mstest/quickstart">
+  Create your first MSTest project and run your first test in under five minutes.
+</Card>

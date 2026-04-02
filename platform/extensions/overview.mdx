@@ -1,0 +1,126 @@
+---
+title: "Extensions overview"
+description: "Learn how the Microsoft.Testing.Platform extension model works, and discover the first-party extensions that add reporting, diagnostics, and observability to your test runs."
+---
+
+Microsoft.Testing.Platform is built around a composable extension model. Every capability beyond the core test loop — reporting formats, retry logic, dump collection, telemetry — is provided by an extension that plugs into `ITestApplicationBuilder` before the test application is built.
+
+## How extensions work
+
+An extension is any class that implements `IExtension` and is registered on the builder. The platform resolves extensions at startup, initializes only those that report `IsEnabledAsync() == true` for the current invocation, and tears them down cleanly when the run ends.
+
+```csharp
+public interface IExtension
+{
+    string Uid { get; }
+    string Version { get; }
+    string DisplayName { get; }
+    string Description { get; }
+
+    // Return false to skip this extension for the current run.
+    Task<bool> IsEnabledAsync();
+}
+```
+
+Extensions register themselves through the builder's subsystem managers:
+
+| Manager | Extension types |
+|---|---|
+| `builder.TestHost` | `IDataConsumer`, `ITestSessionLifetimeHandler`, `ITestHostApplicationLifetime` |
+| `builder.TestHostControllers` | `IProcessLifetimeHandler`, `IEnvironmentVariableProvider` |
+| `builder.CommandLine` | `ICommandLineOptionsProvider` |
+| `builder.TestHostOrchestrator` | `ITestHostOrchestrator` |
+
+### Auto-registration via TestingPlatformBuilderHook
+
+When you add a first-party extension NuGet package to your project and `Microsoft.Testing.Platform.MSBuild` is present, the package's `TestingPlatformBuilderHook` class is discovered automatically at build time and its `AddExtensions` method is called before `BuildAsync()`. You do not need to call any registration method manually in that case.
+
+```csharp
+// Pattern used by every first-party extension package.
+// Microsoft.Testing.Platform.MSBuild calls this automatically.
+public static class TestingPlatformBuilderHook
+{
+    public static void AddExtensions(ITestApplicationBuilder testApplicationBuilder, string[] _)
+        => testApplicationBuilder.AddTrxReportProvider(); // or whichever extension
+}
+```
+
+### Manual registration
+
+If you are building a custom entry point or want explicit control, call the extension method directly on the builder:
+
+```csharp
+using Microsoft.Testing.Extensions;
+using Microsoft.Testing.Platform.Builder;
+
+ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args);
+
+// Register your test framework first, then add extensions.
+builder.RegisterTestFramework(
+    _ => new MyFrameworkCapabilities(),
+    (caps, sp) => new MyFrameworkAdapter(sp));
+
+// First-party extensions
+builder.AddTrxReportProvider();
+builder.AddRetryProvider();
+builder.AddCrashDumpProvider();
+builder.AddHangDumpProvider();
+builder.AddAzureDevOpsProvider();
+builder.AddOpenTelemetryProvider();
+
+using ITestApplication app = await builder.BuildAsync();
+return await app.RunAsync();
+```
+
+### General pattern: add a package and enable it
+
+Most extensions follow this two-step pattern:
+
+<Steps>
+  <Step title="Add the NuGet package">
+    ```bash
+    dotnet add package Microsoft.Testing.Extensions.TrxReport
+    ```
+  </Step>
+  <Step title="Enable the feature at run time">
+    Each extension activates only when its corresponding command-line flag is supplied:
+    ```bash
+    dotnet run -- --report-trx
+    ```
+    Without the flag the extension loads but stays dormant, adding no overhead.
+  </Step>
+</Steps>
+
+## Available first-party extensions
+
+<CardGroup cols={2}>
+  <Card title="TRX report" icon="file-lines" href="/platform/extensions/trx-report">
+    Generates `.trx` XML report files compatible with Visual Studio and Azure DevOps test result import.
+  </Card>
+  <Card title="Retry failed tests" icon="rotate" href="/platform/extensions/retry">
+    Automatically re-runs failed tests up to a configurable number of times to handle transient environment failures.
+  </Card>
+  <Card title="Crash and hang dumps" icon="circle-exclamation" href="/platform/extensions/crash-hang-dump">
+    Captures memory dumps when the test process crashes unexpectedly or stops responding beyond a timeout.
+  </Card>
+  <Card title="OpenTelemetry" icon="chart-line" href="/platform/extensions/opentelemetry">
+    Exports test execution traces and metrics to any OpenTelemetry-compatible backend such as Jaeger or Prometheus.
+  </Card>
+  <Card title="Azure DevOps report" icon="brands azure">
+    Emits individual CI error and warning annotations for each failed test using Azure DevOps logging commands.
+  </Card>
+  <Card title="VSTest bridge" icon="bridge">
+    Allows test frameworks built on the VSTest adapter model to run under Microsoft.Testing.Platform without rewriting.
+  </Card>
+</CardGroup>
+
+### Package summary
+
+| Package | Registration method | Key option |
+|---|---|---|
+| `Microsoft.Testing.Extensions.TrxReport` | `AddTrxReportProvider()` | `--report-trx` |
+| `Microsoft.Testing.Extensions.Retry` | `AddRetryProvider()` | `--retry-failed-tests <n>` |
+| `Microsoft.Testing.Extensions.CrashDump` | `AddCrashDumpProvider()` | `--crashdump` |
+| `Microsoft.Testing.Extensions.HangDump` | `AddHangDumpProvider()` | `--hangdump` |
+| `Microsoft.Testing.Extensions.OpenTelemetry` | `AddOpenTelemetryProvider()` | _(configured in code)_ |
+| `Microsoft.Testing.Extensions.AzureDevOpsReport` | `AddAzureDevOpsProvider()` | `--report-azdo` |

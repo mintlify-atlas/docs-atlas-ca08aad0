@@ -1,0 +1,298 @@
+---
+title: "Lifecycle hooks"
+description: "Control setup and teardown at the assembly, class, and method level using MSTest lifecycle attributes."
+---
+
+MSTest provides six lifecycle attributes that run code before or after tests at three scopes: assembly, class, and individual method. Two additional global attributes apply across all tests in the assembly regardless of which class they belong to.
+
+## Execution order
+
+```
+AssemblyInitialize
+  GlobalTestInitialize (per test)
+    ClassInitialize
+      TestInitialize
+        [TestMethod]
+      TestCleanup
+    ClassCleanup (configurable: end of class or end of assembly)
+  GlobalTestCleanup (per test)
+AssemblyCleanup
+```
+
+| Attribute | Scope | Runs |
+|---|---|---|
+| `[AssemblyInitialize]` | Assembly | Once before the first test in the assembly |
+| `[GlobalTestInitialize]` | Assembly | Before every test method in the assembly |
+| `[ClassInitialize]` | Class | Once before the first test in the class |
+| `[TestInitialize]` | Method | Before every test in the class |
+| `[TestCleanup]` | Method | After every test in the class |
+| `[ClassCleanup]` | Class | After the last test in the class (or at assembly end) |
+| `[GlobalTestCleanup]` | Assembly | After every test method in the assembly |
+| `[AssemblyCleanup]` | Assembly | Once after the last test in the assembly |
+
+## AssemblyInitialize and AssemblyCleanup
+
+These methods run once for the entire test assembly. Use them for expensive global resources such as database connections, web servers, or shared files.
+
+**Required signature:** `public static void` or `public static Task`, with a single `TestContext` parameter.
+
+```csharp
+[TestClass]
+public class AssemblySetup
+{
+    [AssemblyInitialize]
+    public static async Task InitializeAssembly(TestContext context)
+    {
+        context.WriteLine("Starting test assembly...");
+        await DatabaseServer.StartAsync();
+    }
+
+    [AssemblyCleanup]
+    public static async Task CleanupAssembly()
+    {
+        await DatabaseServer.StopAsync();
+    }
+}
+```
+
+<Note>
+`[AssemblyInitialize]` and `[AssemblyCleanup]` must be on `public static` methods inside a `[TestClass]`. The class is only used to host these methods — it does not need to contain test methods.
+</Note>
+
+## ClassInitialize and ClassCleanup
+
+These methods run once per test class. Use them to set up shared state that all tests in the class can read without mutating (for example, a parsed configuration file or an in-memory service instance).
+
+**Required signature:** `public static void` or `public static Task`, with a single `TestContext` parameter for `ClassInitialize`, and no parameters for `ClassCleanup`.
+
+```csharp
+[TestClass]
+public class OrderServiceTests
+{
+    private static OrderService _service = null!;
+
+    [ClassInitialize]
+    public static async Task InitializeClass(TestContext context)
+    {
+        var config = await ConfigLoader.LoadAsync("appsettings.test.json");
+        _service = new OrderService(config);
+    }
+
+    [ClassCleanup]
+    public static async Task CleanupClass()
+    {
+        await _service.DisposeAsync();
+    }
+
+    [TestMethod]
+    public void PlaceOrder_ValidInput_Succeeds()
+    {
+        var result = _service.Place(new Order { ProductId = 1, Quantity = 2 });
+        Assert.IsTrue(result.Success);
+    }
+}
+```
+
+### InheritanceBehavior
+
+By default, `[ClassInitialize]` in a base class does not run for derived classes. Set `InheritanceBehavior.BeforeEachDerivedClass` to run the base class initialization for every derived class:
+
+```csharp
+[TestClass]
+public abstract class RepositoryTestBase
+{
+    protected static IDbConnection Connection = null!;
+
+    [ClassInitialize(InheritanceBehavior.BeforeEachDerivedClass)]
+    public static async Task InitializeBase(TestContext context)
+    {
+        Connection = await DbConnectionFactory.CreateAsync();
+    }
+
+    [ClassCleanup(InheritanceBehavior.BeforeEachDerivedClass)]
+    public static async Task CleanupBase()
+    {
+        await Connection.DisposeAsync();
+    }
+}
+
+[TestClass]
+public class UserRepositoryTests : RepositoryTestBase
+{
+    // InitializeBase and CleanupBase run for this class automatically.
+
+    [TestMethod]
+    public void FindById_ExistingUser_ReturnsUser()
+    {
+        var repo = new UserRepository(Connection);
+        Assert.IsNotNull(repo.FindById(1));
+    }
+}
+```
+
+The `InheritanceBehavior` enum has two values:
+
+| Value | Behavior |
+|---|---|
+| `None` (default) | Base class initialize/cleanup runs only for the declaring class |
+| `BeforeEachDerivedClass` | Base class initialize/cleanup also runs for each derived class |
+
+## TestInitialize and TestCleanup
+
+These methods run before and after every individual test method in the class. Use them to reset mutable state so tests remain independent.
+
+**Required signature:** `public void` or `public Task`, with no parameters.
+
+```csharp
+[TestClass]
+public class ShoppingCartTests
+{
+    private ShoppingCart _cart = null!;
+
+    [TestInitialize]
+    public void SetUp()
+    {
+        _cart = new ShoppingCart();
+    }
+
+    [TestCleanup]
+    public async Task TearDown()
+    {
+        await _cart.DisposeAsync();
+    }
+
+    [TestMethod]
+    public void AddItem_IncreasesCount()
+    {
+        _cart.Add(new Item("Widget", 9.99m));
+        Assert.AreEqual(1, _cart.Count);
+    }
+
+    [TestMethod]
+    public void RemoveItem_DecreasesCount()
+    {
+        _cart.Add(new Item("Widget", 9.99m));
+        _cart.Remove("Widget");
+        Assert.AreEqual(0, _cart.Count);
+    }
+}
+```
+
+## GlobalTestInitialize and GlobalTestCleanup
+
+These attributes mark static methods that run before or after **every** test in the assembly, regardless of class. They are useful for cross-cutting concerns such as logging, telemetry, or ambient context setup.
+
+**Required signature:** `public static void` or `public static Task`, with a single `TestContext` parameter.
+
+```csharp
+[TestClass]
+public class GlobalHooks
+{
+    [GlobalTestInitialize]
+    public static void BeforeEachTest(TestContext context)
+    {
+        Telemetry.StartSpan(context.TestName);
+    }
+
+    [GlobalTestCleanup]
+    public static void AfterEachTest(TestContext context)
+    {
+        Telemetry.EndSpan(context.TestName, context.CurrentTestOutcome);
+    }
+}
+```
+
+<Warning>
+Multiple methods with `[GlobalTestInitialize]` or `[GlobalTestCleanup]` are allowed, but the execution order between them is not guaranteed. `[Timeout]` is not supported on these methods.
+</Warning>
+
+## Async lifecycle methods
+
+All lifecycle methods can return `Task` instead of `void` to support `async`/`await`:
+
+```csharp
+[TestClass]
+public class AsyncLifecycleExample
+{
+    private HttpClient _client = null!;
+
+    [ClassInitialize]
+    public static async Task InitializeClass(TestContext context)
+    {
+        await WarmUpServiceAsync();
+    }
+
+    [TestInitialize]
+    public async Task SetUp()
+    {
+        _client = new HttpClient();
+        await _client.GetAsync("/health"); // ensure connectivity
+    }
+
+    [TestMethod]
+    public async Task GetUser_ValidId_ReturnsUser()
+    {
+        var response = await _client.GetAsync("/users/1");
+        response.EnsureSuccessStatusCode();
+    }
+
+    [TestCleanup]
+    public async Task TearDown()
+    {
+        await Task.Delay(10); // allow pending requests to drain
+        _client.Dispose();
+    }
+
+    [ClassCleanup]
+    public static async Task CleanupClass()
+    {
+        await DrainConnectionPoolAsync();
+    }
+}
+```
+
+## Using TestContext in lifecycle hooks
+
+`TestContext` is available in `[AssemblyInitialize]`, `[ClassInitialize]`, and the global hooks. Inject it via a property for the per-method hooks:
+
+```csharp
+[TestClass]
+public class ContextAwareTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    [TestInitialize]
+    public void LogStart()
+    {
+        TestContext.WriteLine($"[START] {TestContext.TestName}");
+    }
+
+    [TestCleanup]
+    public void LogEnd()
+    {
+        TestContext.WriteLine($"[END] {TestContext.TestName} — {TestContext.CurrentTestOutcome}");
+    }
+
+    [TestMethod]
+    public void SomeTest()
+    {
+        // TestContext.TestName == "SomeTest"
+        Assert.IsTrue(true);
+    }
+}
+```
+
+## Signature reference
+
+The table below summarises the required method signatures for each attribute.
+
+| Attribute | `static` | Parameters | Return type |
+|---|---|---|---|
+| `[AssemblyInitialize]` | Yes | `TestContext` | `void` or `Task` |
+| `[AssemblyCleanup]` | Yes | None | `void` or `Task` |
+| `[GlobalTestInitialize]` | Yes | `TestContext` | `void` or `Task` |
+| `[GlobalTestCleanup]` | Yes | `TestContext` | `void` or `Task` |
+| `[ClassInitialize]` | Yes | `TestContext` | `void` or `Task` |
+| `[ClassCleanup]` | Yes | None | `void` or `Task` |
+| `[TestInitialize]` | No | None | `void` or `Task` |
+| `[TestCleanup]` | No | None | `void` or `Task` |

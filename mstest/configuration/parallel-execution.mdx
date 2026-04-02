@@ -1,0 +1,260 @@
+---
+title: "Parallel test execution"
+description: "Run MSTest tests in parallel within an assembly using the [Parallelize] attribute or .runsettings, with fine-grained control over which tests opt out."
+---
+
+MSTest supports two layers of parallelism:
+
+- **Outer (process-level)**: VSTest launches multiple test host processes simultaneously, one per assembly. This is controlled by `MaxCpuCount` in `<RunConfiguration>` and requires no MSTest-specific configuration.
+- **Inner (in-assembly)**: MSTest runs tests within a single assembly concurrently using a thread pool. This page covers in-assembly parallelism.
+
+## Enabling in-assembly parallel execution
+
+### Using an assembly attribute
+
+Add `[Parallelize]` to your assembly (typically in a file like `AssemblyInfo.cs` or directly in a test file):
+
+```csharp
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+[assembly: Parallelize(Workers = 4, Scope = ExecutionScope.ClassLevel)]
+```
+
+The attribute is defined as:
+
+```csharp
+[AttributeUsage(AttributeTargets.Assembly)]
+public class ParallelizeAttribute : Attribute
+{
+    public int Workers { get; set; }
+    public ExecutionScope Scope { get; set; }
+}
+```
+
+### Using a .runsettings file
+
+Apply parallelism to all assemblies in a run without modifying source code:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<RunSettings>
+  <MSTest>
+    <Parallelize>
+      <Workers>4</Workers>
+      <Scope>ClassLevel</Scope>
+    </Parallelize>
+  </MSTest>
+</RunSettings>
+```
+
+Pass it to `dotnet test`:
+
+```bash
+dotnet test --settings parallel.runsettings
+```
+
+### Using command-line arguments
+
+Override settings for a single run:
+
+```bash
+dotnet test -- MSTest.Parallelize.Workers=4 MSTest.Parallelize.Scope=MethodLevel
+```
+
+<Note>
+  The override precedence is: **command-line arguments** > **.runsettings file** > **assembly attribute**. The `[DoNotParallelize]` attribute is always respected regardless of how parallelism was enabled.
+</Note>
+
+## ExecutionScope
+
+`ExecutionScope` controls the unit of work assigned to each worker thread:
+
+```csharp
+public enum ExecutionScope
+{
+    /// <summary>
+    /// Each thread of execution will be handed a TestClass worth of tests to execute.
+    /// Within the TestClass, the test methods will execute serially.
+    /// </summary>
+    ClassLevel = 0,
+
+    /// <summary>
+    /// Each thread of execution will be handed TestMethods to execute.
+    /// </summary>
+    MethodLevel = 1,
+}
+```
+
+<AccordionGroup>
+  <Accordion title="ClassLevel (default)">
+    Each worker thread receives an entire test class. Methods within a class still run sequentially. This is the default because tests within a class often share state and may not be thread-safe.
+
+    ```csharp
+    [assembly: Parallelize(Workers = 0, Scope = ExecutionScope.ClassLevel)]
+    ```
+
+    Use `ClassLevel` when:
+    - Tests within the same class share instance state via fields set in `[TestInitialize]`
+    - Classes are independent of each other but methods within a class are not
+  </Accordion>
+  <Accordion title="MethodLevel">
+    Each worker thread receives individual test methods, regardless of class. This provides the maximum parallelism but requires all tests to be fully thread-safe.
+
+    ```csharp
+    [assembly: Parallelize(Workers = 0, Scope = ExecutionScope.MethodLevel)]
+    ```
+
+    Use `MethodLevel` when:
+    - Every test method is fully independent with no shared mutable state
+    - You want maximum throughput and have verified test isolation
+  </Accordion>
+</AccordionGroup>
+
+## Workers parameter
+
+| Value | Behavior |
+|-------|----------|
+| `0` | Auto-configure — uses `Environment.ProcessorCount` |
+| `n > 0` | Spawn exactly `n` worker threads |
+
+```csharp
+// Auto-configure (recommended)
+[assembly: Parallelize(Workers = 0, Scope = ExecutionScope.ClassLevel)]
+
+// Fixed thread count
+[assembly: Parallelize(Workers = 8, Scope = ExecutionScope.MethodLevel)]
+```
+
+## Opting out with [DoNotParallelize]
+
+`[DoNotParallelize]` can be applied at the assembly, class, or method level:
+
+```csharp
+[AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class | AttributeTargets.Method)]
+public class DoNotParallelizeAttribute : Attribute;
+```
+
+### Class-level opt-out
+
+Tests in the marked class run serially after all parallel tests complete:
+
+```csharp
+[assembly: Parallelize(Workers = 4, Scope = ExecutionScope.ClassLevel)]
+
+[TestClass]
+public class DatabaseIntegrationTests
+{
+    // These tests run in parallel with other classes
+    [TestMethod]
+    public void QueryReturnsExpectedRows() { /* ... */ }
+}
+
+[TestClass]
+[DoNotParallelize]  // This class runs after all parallel tests finish
+public class FileSystemTests
+{
+    [TestMethod]
+    public void WriteThenReadRoundTrip() { /* ... */ }
+}
+```
+
+### Method-level opt-out
+
+A single test method that must not run in parallel:
+
+```csharp
+[TestClass]
+public class MixedTests
+{
+    [TestMethod]
+    public void FastIndependentTest() { /* runs in parallel */ }
+
+    [TestMethod]
+    [DoNotParallelize]  // runs serially after parallel tests complete
+    public void TestThatModifiesGlobalState() { /* ... */ }
+}
+```
+
+### Disabling all parallelism
+
+To disable in-assembly parallelism entirely for a run (overrides any `[Parallelize]` attribute):
+
+```xml
+<RunSettings>
+  <RunConfiguration>
+    <DisableParallelization>true</DisableParallelization>
+  </RunConfiguration>
+</RunSettings>
+```
+
+Or from the command line:
+
+```bash
+dotnet test -- RunConfiguration.DisableParallelization=true
+```
+
+## Lifecycle semantics
+
+Lifecycle methods run exactly once per their scope, regardless of parallelism level:
+
+| Method | Runs |
+|--------|------|
+| `[AssemblyInitialize]` | Once per assembly |
+| `[AssemblyCleanup]` | Once per assembly, after all tests complete |
+| `[ClassInitialize]` | Once per class |
+| `[ClassCleanup]` | Once per class, after all methods in the class complete |
+| `[TestInitialize]` | Once per test method |
+| `[TestCleanup]` | Once per test method |
+
+<Warning>
+  `[ClassInitialize]` and `[ClassCleanup]` run once per class even at `MethodLevel` scope. If multiple threads execute methods from the same class, the class lifecycle runs around the first and last methods, not around each individual method.
+</Warning>
+
+## Isolation considerations
+
+Before enabling parallelism, verify that your tests do not:
+
+- Write to shared static fields or properties without synchronization
+- Create or delete files at the same path
+- Modify process-wide settings (e.g., `Thread.CurrentThread.CurrentCulture`)
+- Rely on a specific test execution order
+
+Data-driven test rows from `[DataRow]` are not parallelized — all rows for a given test method run sequentially.
+
+<Tip>
+  Start with `ClassLevel` scope. Most test suites can enable class-level parallelism safely. Upgrade to `MethodLevel` only after auditing for shared state.
+</Tip>
+
+## Full example
+
+```csharp
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+// Enable parallel execution: auto-detect worker count, class-level scope
+[assembly: Parallelize(Workers = 0, Scope = ExecutionScope.ClassLevel)]
+
+namespace MyApp.Tests;
+
+[TestClass]
+public class OrderServiceTests
+{
+    private OrderService _service = null!;
+
+    [TestInitialize]
+    public void Setup() => _service = new OrderService();
+
+    [TestMethod]
+    public void PlaceOrder_ValidRequest_ReturnsOrderId() { /* ... */ }
+
+    [TestMethod]
+    public void PlaceOrder_InvalidProduct_ThrowsException() { /* ... */ }
+}
+
+[TestClass]
+[DoNotParallelize]  // integrates with a shared database — must run serially
+public class DatabaseMigrationTests
+{
+    [TestMethod]
+    public void ApplyMigration_V2_Succeeds() { /* ... */ }
+}
+```

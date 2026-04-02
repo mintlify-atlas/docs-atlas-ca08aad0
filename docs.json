@@ -1,122 +1,100 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "mint",
-  "name": "Mint Starter Kit",
+  "name": "MSTest & Microsoft.Testing.Platform",
+  "theme": "palm",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#94cb04",
+    "light": "#545454"
   },
-  "favicon": "/favicon.svg",
+  "favicon": "https://media.brand.dev/288cc7c4-5cef-4376-950b-bdf0083eedae.png",
+  "navbar": {
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/microsoft/testfx"
+    }
+  },
+  "footer": {
+    "socials": {
+      "github": "https://github.com/microsoft/testfx"
+    }
+  },
   "navigation": {
     "tabs": [
       {
-        "tab": "Guides",
+        "tab": "MSTest",
         "groups": [
           {
-            "group": "Getting started",
+            "group": "Get Started",
             "pages": [
               "index",
-              "quickstart",
-              "development"
+              "mstest/introduction",
+              "mstest/quickstart",
+              "mstest/installation"
             ]
           },
           {
-            "group": "Customization",
+            "group": "Writing Tests",
             "pages": [
-              "essentials/settings",
-              "essentials/navigation"
+              "mstest/writing-tests/test-classes-and-methods",
+              "mstest/writing-tests/assertions",
+              "mstest/writing-tests/data-driven-tests",
+              "mstest/writing-tests/lifecycle-hooks"
             ]
           },
           {
-            "group": "Writing content",
+            "group": "Configuration & Runners",
             "pages": [
-              "essentials/markdown",
-              "essentials/code",
-              "essentials/images",
-              "essentials/reusable-snippets"
+              "mstest/configuration/runsettings",
+              "mstest/configuration/mstest-sdk",
+              "mstest/configuration/parallel-execution"
             ]
           },
           {
-            "group": "AI tools",
+            "group": "Analyzers",
             "pages": [
-              "ai-tools/cursor",
-              "ai-tools/claude-code",
-              "ai-tools/windsurf"
+              "mstest/analyzers/overview",
+              "mstest/analyzers/rules"
             ]
           }
         ]
       },
       {
-        "tab": "API reference",
+        "tab": "Testing Platform",
         "groups": [
           {
-            "group": "API documentation",
+            "group": "Overview",
             "pages": [
-              "api-reference/introduction"
+              "platform/introduction",
+              "platform/vs-vstest"
             ]
           },
           {
-            "group": "Endpoint examples",
+            "group": "Getting Started",
             "pages": [
-              "api-reference/endpoint/get",
-              "api-reference/endpoint/create",
-              "api-reference/endpoint/delete",
-              "api-reference/endpoint/webhook"
+              "platform/quickstart",
+              "platform/configuration"
+            ]
+          },
+          {
+            "group": "Extensions",
+            "pages": [
+              "platform/extensions/overview",
+              "platform/extensions/trx-report",
+              "platform/extensions/retry",
+              "platform/extensions/crash-hang-dump",
+              "platform/extensions/opentelemetry"
+            ]
+          },
+          {
+            "group": "Building Extensions",
+            "pages": [
+              "platform/building-extensions/test-framework-adapter",
+              "platform/building-extensions/command-line",
+              "platform/building-extensions/data-consumers"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": [
-        {
-          "anchor": "Documentation",
-          "href": "https://mintlify.com/docs",
-          "icon": "book-open-cover"
-        },
-        {
-          "anchor": "Blog",
-          "href": "https://mintlify.com/blog",
-          "icon": "newspaper"
-        }
-      ]
-    }
-  },
-  "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
-  },
-  "navbar": {
-    "links": [
-      {
-        "label": "Support",
-        "href": "mailto:hi@mintlify.com"
-      }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Dashboard",
-      "href": "https://dashboard.mintlify.com"
-    }
-  },
-  "contextual": {
-    "options": [
-     "copy",
-     "view",
-     "chatgpt",
-     "claude",
-     "perplexity",
-     "mcp",
-     "cursor",
-     "vscode"
-   ]
-  },
-  "footer": {
-    "socials": {
-      "x": "https://x.com/mintlify",
-      "github": "https://github.com/mintlify",
-      "linkedin": "https://linkedin.com/company/mintlify"
-    }
+    ]
   }
 }

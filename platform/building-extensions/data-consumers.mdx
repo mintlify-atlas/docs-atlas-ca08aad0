@@ -1,0 +1,524 @@
+---
+title: "Data consumers and test host extensions"
+description: "Learn how to implement IDataConsumer to listen for test results and other messages, use ITestHostExtension interfaces, and control the test host process with TestHostControllers."
+---
+
+Microsoft.Testing.Platform uses a message bus to decouple the parts that *produce* data (test adapters, other extensions) from the parts that *consume* it (result loggers, coverage collectors, telemetry sinks, etc.). This page explains how to write a consumer extension, what message types are available, and how to hook into the test host lifecycle.
+
+---
+
+## The message bus model
+
+Every piece of data flows through `IMessageBus`:
+
+```csharp
+// Microsoft.Testing.Platform.Messages
+public interface IMessageBus
+{
+    Task PublishAsync(IDataProducer dataProducer, IData data);
+}
+```
+
+Producers declare what they publish via `IDataProducer`:
+
+```csharp
+// Microsoft.Testing.Platform.Extensions.Messages
+public interface IDataProducer : IExtension
+{
+    Type[] DataTypesProduced { get; }
+}
+```
+
+Consumers declare what they want to receive via `IDataConsumer`:
+
+```csharp
+// Microsoft.Testing.Platform.Extensions
+public interface IDataConsumer : IExtension
+{
+    Type[] DataTypesConsumed { get; }
+
+    Task ConsumeAsync(
+        IDataProducer dataProducer,
+        IData value,
+        CancellationToken cancellationToken);
+}
+```
+
+The platform routes each published message only to consumers whose `DataTypesConsumed` array contains the runtime type of the message.
+
+---
+
+## Available message types
+
+<CardGroup cols={2}>
+  <Card title="TestNodeUpdateMessage" icon="circle-dot">
+    The most important message. Published whenever a test node changes state — discovered, in-progress, passed, failed, skipped, or timed-out.
+  </Card>
+  <Card title="FileArtifact" icon="file">
+    A file produced during the run (e.g. a screenshot, log, or coverage report). Not associated with a specific session.
+  </Card>
+  <Card title="SessionFileArtifact" icon="folder">
+    Like `FileArtifact` but tied to a specific `SessionUid`.
+  </Card>
+</CardGroup>
+
+### TestNodeUpdateMessage
+
+```csharp
+// Microsoft.Testing.Platform.Extensions.Messages
+public sealed class TestNodeUpdateMessage : DataWithSessionUid
+{
+    public TestNode TestNode { get; }
+    public TestNodeUid? ParentTestNodeUid { get; }
+}
+
+public class TestNode
+{
+    public required TestNodeUid Uid         { get; init; }
+    public required string      DisplayName { get; init; }
+    public PropertyBag          Properties  { get; init; } = new();
+}
+```
+
+### Test node state properties
+
+Each `TestNode` carries a `PropertyBag` with exactly one `TestNodeStateProperty` describing its current state:
+
+| Property class | Meaning |
+|---|---|
+| `DiscoveredTestNodeStateProperty` | Test was found during discovery |
+| `InProgressTestNodeStateProperty` | Test execution has started |
+| `PassedTestNodeStateProperty` | Test completed successfully |
+| `FailedTestNodeStateProperty` | Test assertion or logic failure |
+| `ErrorTestNodeStateProperty` | Unexpected error during test execution |
+| `SkippedTestNodeStateProperty` | Test was explicitly skipped |
+| `TimeoutTestNodeStateProperty` | Test exceeded its time limit |
+
+All state properties share a common base:
+
+```csharp
+public abstract class TestNodeStateProperty : IProperty
+{
+    public string? Explanation { get; }
+}
+
+// Example: failed with an exception
+public sealed class FailedTestNodeStateProperty : TestNodeStateProperty
+{
+    public FailedTestNodeStateProperty(Exception exception, string? explanation = null);
+    public Exception? Exception { get; }
+}
+```
+
+### Additional node properties
+
+Beyond state, a `TestNode.Properties` bag can also contain:
+
+```csharp
+// Source location
+public sealed class TestFileLocationProperty : FileLocationProperty
+{
+    public TestFileLocationProperty(string filePath, LinePositionSpan lineSpan);
+}
+
+// Fully-qualified method identity (ECMA-335 format)
+public sealed class TestMethodIdentifierProperty : IProperty
+{
+    public TestMethodIdentifierProperty(
+        string assemblyFullName,
+        string @namespace,
+        string typeName,
+        string methodName,
+        int methodArity,
+        string[] parameterTypeFullNames,
+        string returnTypeFullName);
+}
+
+// Execution time
+public sealed class TimingProperty : IProperty
+{
+    public TimingProperty(TimingInfo globalTiming);
+    public TimingInfo GlobalTiming { get; }
+}
+
+// Arbitrary metadata key-value pair
+public sealed class TestMetadataProperty : IProperty
+{
+    public TestMetadataProperty(string key, string value);
+}
+
+// Console output captured during the test
+public sealed class StandardOutputProperty : IProperty
+{
+    public StandardOutputProperty(string standardOutput);
+}
+```
+
+---
+
+## ITestHostExtension
+
+`ITestHostExtension` is the base interface for all extensions that run inside the test host process (as opposed to `ITestHostControllersExtension`, which runs in the controller process that wraps the host).
+
+```csharp
+// Microsoft.Testing.Platform.Extensions.TestHost
+public interface ITestHostExtension : IExtension;
+```
+
+`IDataConsumer` implicitly satisfies `ITestHostExtension` through the platform's registration mechanism — you only need to implement `IDataConsumer` and register it on `TestHost`.
+
+---
+
+## Registering extensions on ITestApplicationBuilder.TestHost
+
+```csharp
+// Microsoft.Testing.Platform.TestHost
+public interface ITestHostManager
+{
+    void AddDataConsumer(Func<IServiceProvider, IDataConsumer> dataConsumerFactory);
+    void AddDataConsumer<T>(CompositeExtensionFactory<T> compositeServiceFactory)
+        where T : class, IDataConsumer;
+
+    void AddTestSessionLifetimeHandler(
+        Func<IServiceProvider, ITestSessionLifetimeHandler> testSessionLifetimeHandleFactory);
+
+    void AddTestHostApplicationLifetime(
+        Func<IServiceProvider, ITestHostApplicationLifetime> testHostApplicationLifetimeFactory);
+}
+```
+
+---
+
+## Session lifetime hooks
+
+### ITestSessionLifetimeHandler
+
+Called at the start and end of each test session. This is useful to open/close output streams or summarize results:
+
+```csharp
+// Microsoft.Testing.Platform.Extensions.TestHost
+public interface ITestSessionLifetimeHandler : ITestHostExtension
+{
+    Task OnTestSessionStartingAsync(ITestSessionContext testSessionContext);
+    Task OnTestSessionFinishingAsync(ITestSessionContext testSessionContext);
+}
+```
+
+### ITestHostApplicationLifetime
+
+Called before and after the entire test run (all sessions):
+
+```csharp
+// Microsoft.Testing.Platform.Extensions.TestHost
+public interface ITestHostApplicationLifetime : ITestHostExtension
+{
+    Task BeforeRunAsync(CancellationToken cancellationToken);
+    Task AfterRunAsync(int exitCode, CancellationToken cancellationToken);
+}
+```
+
+---
+
+## Complete example: a file-based test result logger
+
+This extension listens for `TestNodeUpdateMessage`, writes a summary line for each completed test to a file, and creates the file before the session starts.
+
+<Steps>
+  <Step title="Implement the data consumer">
+
+```csharp
+using System.Text;
+using Microsoft.Testing.Platform.Extensions;
+using Microsoft.Testing.Platform.Extensions.Messages;
+using Microsoft.Testing.Platform.Extensions.TestHost;
+
+public sealed class FileResultLogger
+    : IDataConsumer,
+      ITestSessionLifetimeHandler,
+      IAsyncCleanableExtension
+{
+    private StreamWriter? _writer;
+    private string _outputPath = "test-results.log";
+
+    // IExtension identity
+    public string Uid         => nameof(FileResultLogger);
+    public string Version     => "1.0.0";
+    public string DisplayName => "File Result Logger";
+    public string Description => "Writes test results to a plain-text log file.";
+
+    public Task<bool> IsEnabledAsync() => Task.FromResult(true);
+
+    // IDataConsumer — only receive TestNodeUpdateMessage
+    public Type[] DataTypesConsumed => [typeof(TestNodeUpdateMessage)];
+
+    public async Task ConsumeAsync(
+        IDataProducer dataProducer,
+        IData value,
+        CancellationToken cancellationToken)
+    {
+        if (value is not TestNodeUpdateMessage update)
+        {
+            return;
+        }
+
+        TestNode node = update.TestNode;
+        PropertyBag props = node.Properties;
+
+        string status = "UNKNOWN";
+
+        if (props.TryGetProperty<PassedTestNodeStateProperty>(out _))
+        {
+            status = "PASS";
+        }
+        else if (props.TryGetProperty<FailedTestNodeStateProperty>(out var failed))
+        {
+            status = $"FAIL  {failed.Explanation ?? failed.Exception?.Message}";
+        }
+        else if (props.TryGetProperty<SkippedTestNodeStateProperty>(out var skipped))
+        {
+            status = $"SKIP  {skipped.Explanation}";
+        }
+        else if (props.TryGetProperty<ErrorTestNodeStateProperty>(out var error))
+        {
+            status = $"ERROR {error.Explanation ?? error.Exception?.Message}";
+        }
+        else
+        {
+            // Discovery, in-progress — ignore
+            return;
+        }
+
+        if (_writer != null)
+        {
+            await _writer.WriteLineAsync(
+                $"[{status,-6}] {node.DisplayName}");
+        }
+    }
+
+    // ITestSessionLifetimeHandler
+    public Task OnTestSessionStartingAsync(ITestSessionContext testSessionContext)
+    {
+        _outputPath = Path.Combine(
+            Directory.GetCurrentDirectory(),
+            $"test-results-{testSessionContext.SessionUid.Value}.log");
+
+        _writer = new StreamWriter(_outputPath, append: false, Encoding.UTF8);
+        _writer.WriteLine($"# Test run started {DateTimeOffset.UtcNow:O}");
+        return Task.CompletedTask;
+    }
+
+    public async Task OnTestSessionFinishingAsync(ITestSessionContext testSessionContext)
+    {
+        if (_writer != null)
+        {
+            await _writer.WriteLineAsync(
+                $"# Test run finished {DateTimeOffset.UtcNow:O}");
+        }
+    }
+
+    // IAsyncCleanableExtension — flush and close
+    public async Task CleanupAsync()
+    {
+        if (_writer != null)
+        {
+            await _writer.FlushAsync();
+            _writer.Dispose();
+            _writer = null;
+        }
+    }
+}
+```
+
+  </Step>
+  <Step title="Register in Program.cs">
+
+```csharp
+using Microsoft.Testing.Platform.Builder;
+using Microsoft.Testing.Platform.Capabilities.TestFramework;
+
+ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args);
+
+builder.RegisterTestFramework(
+    _ => new TestFrameworkCapabilities(),
+    (caps, sp) => new MyAdapter(sp));
+
+// Register the logger as both a data consumer and session handler
+builder.TestHost.AddDataConsumer(sp => new FileResultLogger());
+builder.TestHost.AddTestSessionLifetimeHandler(sp => (FileResultLogger)
+    sp.GetService(typeof(FileResultLogger))!);
+```
+
+<Note>
+When the same object implements both `IDataConsumer` and `ITestSessionLifetimeHandler`, use `CompositeExtensionFactory<T>` to ensure the platform creates only one instance:
+
+```csharp
+var loggerFactory = new CompositeExtensionFactory<FileResultLogger>(
+    sp => new FileResultLogger());
+
+builder.TestHost.AddDataConsumer(loggerFactory);
+builder.TestHost.AddTestSessionLifetimeHandler(loggerFactory);
+```
+</Note>
+
+  </Step>
+</Steps>
+
+---
+
+## TestHostControllers: wrapping the test host process
+
+`TestHostControllers` extensions run in a *separate* controller process that launches the test host as a child process. This is the correct place for extensions that need to:
+
+- Inject environment variables before the test host starts
+- Attach profilers or debuggers to the child process
+- Collect data from the child process after it exits
+
+### ITestHostControllersManager
+
+```csharp
+// Microsoft.Testing.Platform.TestHostControllers
+public interface ITestHostControllersManager
+{
+    // Inject / modify environment variables before process launch
+    void AddEnvironmentVariableProvider(
+        Func<IServiceProvider, ITestHostEnvironmentVariableProvider> environmentVariableProviderFactory);
+
+    // Observe the child process lifecycle
+    void AddProcessLifetimeHandler(
+        Func<IServiceProvider, ITestHostProcessLifetimeHandler> lifetimeHandler);
+}
+```
+
+### ITestHostEnvironmentVariableProvider
+
+```csharp
+// Microsoft.Testing.Platform.Extensions.TestHostControllers
+public interface ITestHostEnvironmentVariableProvider : ITestHostControllersExtension
+{
+    // Add or modify variables before the host process starts
+    Task UpdateAsync(IEnvironmentVariables environmentVariables);
+
+    // Validate the final set of variables
+    Task<ValidationResult> ValidateTestHostEnvironmentVariablesAsync(
+        IReadOnlyEnvironmentVariables environmentVariables);
+}
+```
+
+### ITestHostProcessLifetimeHandler
+
+```csharp
+// Microsoft.Testing.Platform.Extensions.TestHostControllers
+public interface ITestHostProcessLifetimeHandler : ITestHostControllersExtension
+{
+    Task BeforeTestHostProcessStartAsync(CancellationToken cancellationToken);
+
+    Task OnTestHostProcessStartedAsync(
+        ITestHostProcessInformation testHostProcessInformation,
+        CancellationToken cancellationToken);
+
+    Task OnTestHostProcessExitedAsync(
+        ITestHostProcessInformation testHostProcessInformation,
+        CancellationToken cancellationToken);
+}
+```
+
+### Example: injecting an environment variable and collecting a file artifact
+
+```csharp
+using Microsoft.Testing.Platform.Extensions.Messages;
+using Microsoft.Testing.Platform.Extensions.TestHostControllers;
+using Microsoft.Testing.Platform.Messages;
+using Microsoft.Testing.Platform.TestHostControllers;
+
+public sealed class CoverageController
+    : ITestHostEnvironmentVariableProvider,
+      ITestHostProcessLifetimeHandler,
+      IDataProducer
+{
+    private readonly IMessageBus _messageBus;
+
+    public CoverageController(IMessageBus messageBus)
+        => _messageBus = messageBus;
+
+    // IExtension identity
+    public string Uid         => nameof(CoverageController);
+    public string Version     => "1.0.0";
+    public string DisplayName => "Coverage Controller";
+    public string Description => "Injects coverage env vars and collects the report.";
+
+    public Task<bool> IsEnabledAsync() => Task.FromResult(true);
+
+    // IDataProducer
+    public Type[] DataTypesProduced => [typeof(FileArtifact)];
+
+    // ITestHostEnvironmentVariableProvider
+    public Task UpdateAsync(IEnvironmentVariables environmentVariables)
+    {
+        environmentVariables.SetVariable(
+            new OwnedEnvironmentVariable(
+                this,
+                name: "COVERAGE_OUTPUT_DIR",
+                value: Path.GetTempPath(),
+                isLocked: false,
+                isSecret: false));
+
+        return Task.CompletedTask;
+    }
+
+    public Task<ValidationResult> ValidateTestHostEnvironmentVariablesAsync(
+        IReadOnlyEnvironmentVariables environmentVariables)
+        => Task.FromResult(ValidationResult.Valid());
+
+    // ITestHostProcessLifetimeHandler
+    public Task BeforeTestHostProcessStartAsync(CancellationToken cancellationToken)
+        => Task.CompletedTask;
+
+    public Task OnTestHostProcessStartedAsync(
+        ITestHostProcessInformation testHostProcessInformation,
+        CancellationToken cancellationToken)
+        => Task.CompletedTask;
+
+    public async Task OnTestHostProcessExitedAsync(
+        ITestHostProcessInformation testHostProcessInformation,
+        CancellationToken cancellationToken)
+    {
+        string reportPath = Path.Combine(Path.GetTempPath(), "coverage.xml");
+
+        if (File.Exists(reportPath))
+        {
+            await _messageBus.PublishAsync(
+                this,
+                new FileArtifact(
+                    new FileInfo(reportPath),
+                    displayName: "Coverage Report",
+                    description: "XML coverage report from the test run."));
+        }
+    }
+}
+```
+
+Register the controller on `TestHostControllers` (not `TestHost`):
+
+```csharp
+var controllerFactory = new CompositeExtensionFactory<CoverageController>(
+    sp => new CoverageController(sp.GetMessageBus()));
+
+builder.TestHostControllers.AddEnvironmentVariableProvider(controllerFactory);
+builder.TestHostControllers.AddProcessLifetimeHandler(controllerFactory);
+```
+
+<Warning>
+Extensions registered on `TestHostControllers` run in the **controller** process, not the test host process. They cannot directly observe `TestNodeUpdateMessage` from the child — use `ITestHostProcessLifetimeHandler` to react to process-level events and publish file artifacts, or communicate via environment variables and shared files.
+</Warning>
+
+---
+
+## Quick reference: which manager to use
+
+| What you want to do | Register on |
+|---|---|
+| Receive test results / messages | `builder.TestHost.AddDataConsumer(...)` |
+| Run code at session start / finish | `builder.TestHost.AddTestSessionLifetimeHandler(...)` |
+| Run code before / after the whole run | `builder.TestHost.AddTestHostApplicationLifetime(...)` |
+| Inject environment variables into the test host | `builder.TestHostControllers.AddEnvironmentVariableProvider(...)` |
+| Observe child process start / exit | `builder.TestHostControllers.AddProcessLifetimeHandler(...)` |

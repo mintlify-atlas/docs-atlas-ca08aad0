@@ -1,0 +1,352 @@
+---
+title: "Assertions"
+description: "Reference for the Assert, CollectionAssert, and StringAssert classes in MSTest, with examples for every major assertion category."
+---
+
+MSTest provides three assertion classes: `Assert` for general-purpose checks, `CollectionAssert` for collection-specific checks, and `StringAssert` for string-specific checks. All three throw `AssertFailedException` (or `AssertInconclusiveException`) when a condition is not met, which causes the test to fail immediately.
+
+## Assert
+
+`Assert` is a static class with methods grouped by what they verify.
+
+### Equality
+
+<CodeGroup>
+
+```csharp AreEqual
+// Generic overload — uses EqualityComparer<T>.Default
+Assert.AreEqual<T>(T? expected, T? actual, string? message = "");
+
+// With custom comparer
+Assert.AreEqual<T>(T? expected, T? actual, IEqualityComparer<T> comparer, string? message = "");
+
+// Floating-point with tolerance
+Assert.AreEqual(double expected, double actual, double delta, string? message = "");
+Assert.AreEqual(float expected,  float actual,  float delta,  string? message = "");
+Assert.AreEqual(decimal expected, decimal actual, decimal delta, string? message = "");
+
+// String with case/culture control
+Assert.AreEqual(string? expected, string? actual, bool ignoreCase, string? message = "");
+Assert.AreEqual(string? expected, string? actual, bool ignoreCase, CultureInfo culture, string? message = "");
+```
+
+```csharp AreNotEqual
+Assert.AreNotEqual<T>(T? notExpected, T? actual, string? message = "");
+Assert.AreNotEqual<T>(T? notExpected, T? actual, IEqualityComparer<T> comparer, string? message = "");
+Assert.AreNotEqual(double notExpected, double actual, double delta, string? message = "");
+Assert.AreNotEqual(float notExpected,  float actual,  float delta,  string? message = "");
+```
+
+</CodeGroup>
+
+```csharp
+[TestMethod]
+public void Equality_Examples()
+{
+    Assert.AreEqual(42, calculator.Square(6) / calculator.Square(6) * 42);
+    Assert.AreEqual(3.14, Math.PI, delta: 0.01);
+    Assert.AreEqual("hello", "HELLO", ignoreCase: true);
+    Assert.AreNotEqual(0, list.Count, "List should not be empty.");
+
+    var comparer = StringComparer.OrdinalIgnoreCase;
+    Assert.AreEqual("foo", "FOO", comparer);
+}
+```
+
+### Reference equality
+
+`AreSame` and `AreNotSame` check whether two references point to the same object instance.
+
+```csharp
+Assert.AreSame<T>(T? expected, T? actual, string? message = "");
+Assert.AreNotSame<T>(T? notExpected, T? actual, string? message = "");
+```
+
+```csharp
+[TestMethod]
+public void Cache_ReturnsSameInstance()
+{
+    var first  = cache.Get("key");
+    var second = cache.Get("key");
+    Assert.AreSame(first, second);
+}
+```
+
+### Nullability
+
+```csharp
+Assert.IsNull(object? value, string? message = "");
+Assert.IsNotNull(object? value, string? message = "");
+```
+
+```csharp
+[TestMethod]
+public void FindUser_WhenExists_ReturnsUser()
+{
+    var user = repository.FindById(1);
+    Assert.IsNotNull(user, "Expected a user record for ID 1.");
+    Assert.IsNull(repository.FindById(-1));
+}
+```
+
+### Boolean
+
+```csharp
+Assert.IsTrue(bool? condition, string? message = "");
+Assert.IsFalse(bool? condition, string? message = "");
+```
+
+```csharp
+[TestMethod]
+public void IsValidEmail_ValidAddress_ReturnsTrue()
+{
+    Assert.IsTrue(validator.IsValidEmail("user@example.com"));
+    Assert.IsFalse(validator.IsValidEmail("not-an-email"));
+}
+```
+
+### Type checks
+
+<CodeGroup>
+
+```csharp IsInstanceOfType
+// Non-generic (accepts a Type argument)
+Assert.IsInstanceOfType(object? value, Type expectedType, string? message = "");
+
+// Generic — preferred when the type is known at compile time
+Assert.IsInstanceOfType<T>(object? value, string? message = "");
+```
+
+```csharp IsNotInstanceOfType
+Assert.IsNotInstanceOfType(object? value, Type wrongType, string? message = "");
+Assert.IsNotInstanceOfType<T>(object? value, string? message = "");
+```
+
+```csharp IsExactInstanceOfType
+// Fails if value is a subclass of expectedType
+Assert.IsExactInstanceOfType(object? value, Type expectedType, string? message = "");
+Assert.IsExactInstanceOfType<T>(object? value, string? message = "");
+```
+
+</CodeGroup>
+
+```csharp
+[TestMethod]
+public void Deserialize_ReturnsConcreteDogType()
+{
+    Animal animal = Deserializer.Deserialize<Animal>(json);
+
+    // Passes for Dog or any subclass of Dog
+    Assert.IsInstanceOfType<Dog>(animal);
+
+    // Fails if animal is a Labrador (subclass of Dog)
+    Assert.IsExactInstanceOfType<Dog>(animal);
+}
+```
+
+### Exception assertions
+
+Use `Throws` to assert that a synchronous action throws a specific exception. It returns the thrown exception so you can inspect its properties.
+
+```csharp
+// TException or a derived type
+TException Assert.Throws<TException>(Action action, string? message = "");
+TException Assert.Throws<TException>(Func<object?> action, string? message = "");
+
+// TException exactly (derived types fail)
+TException Assert.ThrowsExactly<TException>(Action action, string? message = "");
+TException Assert.ThrowsExactly<TException>(Func<object?> action, string? message = "");
+
+// Async variants
+Task<TException> Assert.ThrowsAsync<TException>(Func<Task> action, string? message = "");
+Task<TException> Assert.ThrowsExactlyAsync<TException>(Func<Task> action, string? message = "");
+```
+
+```csharp
+[TestMethod]
+public void Divide_ByZero_ThrowsDivideByZeroException()
+{
+    var ex = Assert.Throws<DivideByZeroException>(() => calculator.Divide(10, 0));
+    StringAssert.Contains(ex.Message, "zero");
+}
+
+[TestMethod]
+public async Task FetchAsync_Unauthorized_ThrowsUnauthorizedAccessException()
+{
+    var ex = await Assert.ThrowsAsync<UnauthorizedAccessException>(
+        () => apiClient.FetchAsync("/admin"));
+    Assert.IsNotNull(ex.Message);
+}
+```
+
+<Tip>
+Use `ThrowsExactly` when you need to distinguish between a base exception type and its derived types. Use `Throws` when either the exact type or any subclass is acceptable.
+</Tip>
+
+### Unconditional failure and inconclusive
+
+```csharp
+// Fail the test immediately with a message
+Assert.Fail(string message = "");
+
+// Mark the test as inconclusive (not pass, not fail)
+Assert.Inconclusive(string message = "");
+```
+
+```csharp
+[TestMethod]
+public void FeatureFlag_WhenDisabled_SkipsProcessing()
+{
+    if (!FeatureFlags.IsEnabled("new-pipeline"))
+    {
+        Assert.Inconclusive("Feature flag disabled — test skipped.");
+    }
+
+    // ... test the feature
+}
+```
+
+## Assert.That — fluent extensions
+
+`Assert.That` is a singleton instance of `Assert` that enables extension-method-based assertions:
+
+```csharp
+public static Assert That { get; }
+```
+
+You can write extension methods against `Assert` and call them via `Assert.That`:
+
+```csharp
+// Custom extension method
+public static void IsPositive(this Assert assert, int value, string? message = "")
+{
+    if (value <= 0)
+        throw new AssertFailedException(message ?? $"Expected positive value, got {value}.");
+}
+
+// Usage
+[TestMethod]
+public void Score_AfterBonus_IsPositive()
+{
+    Assert.That.IsPositive(player.Score);
+}
+```
+
+## CollectionAssert
+
+`CollectionAssert` operates on `ICollection` instances.
+
+### Membership
+
+```csharp
+CollectionAssert.Contains(ICollection collection, object? element, string? message = "");
+CollectionAssert.DoesNotContain(ICollection collection, object? element, string? message = "");
+```
+
+### Null checks
+
+```csharp
+CollectionAssert.AllItemsAreNotNull(ICollection collection, string? message = "");
+```
+
+### Uniqueness
+
+```csharp
+CollectionAssert.AllItemsAreUnique(ICollection collection, string? message = "");
+```
+
+### Type checks
+
+```csharp
+CollectionAssert.AllItemsAreInstancesOfType(ICollection collection, Type expectedType, string? message = "");
+```
+
+### Equality and subset
+
+```csharp
+// Same elements in the same order
+CollectionAssert.AreEqual(ICollection expected, ICollection actual, string? message = "");
+CollectionAssert.AreEqual(ICollection expected, ICollection actual, IComparer comparer, string? message = "");
+
+// Same elements regardless of order
+CollectionAssert.AreEquivalent(ICollection expected, ICollection actual, string? message = "");
+
+// expected is a subset of actual (every element in expected appears in actual)
+CollectionAssert.IsSubsetOf(ICollection subset, ICollection superset, string? message = "");
+CollectionAssert.IsNotSubsetOf(ICollection subset, ICollection superset, string? message = "");
+```
+
+### Example
+
+```csharp
+[TestMethod]
+public void GetActiveUsers_ReturnsValidCollection()
+{
+    ICollection users = userService.GetActiveUsers();
+
+    CollectionAssert.AllItemsAreNotNull(users);
+    CollectionAssert.AllItemsAreInstancesOfType(users, typeof(User));
+    CollectionAssert.AllItemsAreUnique(users);
+    CollectionAssert.Contains(users, expectedAdmin);
+}
+
+[TestMethod]
+public void SortItems_ProducesCorrectOrder()
+{
+    var input    = new List<int> { 3, 1, 2 };
+    var expected = new List<int> { 1, 2, 3 };
+
+    Sorter.Sort(input);
+
+    CollectionAssert.AreEqual(expected, input);
+}
+```
+
+## StringAssert
+
+`StringAssert` provides substring and pattern checks on strings.
+
+### Contains
+
+```csharp
+StringAssert.Contains(string value, string substring, string? message = "");
+StringAssert.Contains(string value, string substring, StringComparison comparisonType, string? message = "");
+```
+
+### StartsWith and EndsWith
+
+```csharp
+StringAssert.StartsWith(string value, string substring, string? message = "");
+StringAssert.StartsWith(string value, string substring, StringComparison comparisonType, string? message = "");
+
+StringAssert.EndsWith(string value, string substring, string? message = "");
+StringAssert.EndsWith(string value, string substring, StringComparison comparisonType, string? message = "");
+```
+
+### Matches (regex)
+
+```csharp
+StringAssert.Matches(string value, Regex pattern, string? message = "");
+StringAssert.DoesNotMatch(string value, Regex pattern, string? message = "");
+```
+
+### Example
+
+```csharp
+[TestMethod]
+public void FormatOrderId_ProducesCorrectFormat()
+{
+    string orderId = OrderFormatter.Format(42);
+
+    StringAssert.StartsWith(orderId, "ORD-");
+    StringAssert.EndsWith(orderId, "-2026");
+    StringAssert.Matches(orderId, new Regex(@"^ORD-\d{4}-\d{4}$"));
+}
+
+[TestMethod]
+public void ErrorMessage_ContainsFieldName()
+{
+    string message = validator.Validate(new Order { Email = "" });
+    StringAssert.Contains(message, "Email", StringComparison.OrdinalIgnoreCase);
+}
+```

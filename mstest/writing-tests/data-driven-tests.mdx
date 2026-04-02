@@ -1,0 +1,287 @@
+---
+title: "Data-driven tests"
+description: "Run the same test method with multiple sets of inputs using DataRow, DynamicData, or a custom ITestDataSource in MSTest."
+---
+
+Data-driven tests let you run a single test method with many different inputs without duplicating code. MSTest supports three approaches: inline `[DataRow]` attributes, `[DynamicData]` pointing to a property or method, and fully custom `ITestDataSource` implementations.
+
+<Note>
+`[DataTestMethod]` exists for backward compatibility. Use `[TestMethod]` for all parameterized tests — it supports all data source attributes and is the recommended attribute going forward.
+</Note>
+
+## DataRow
+
+`[DataRow]` is the simplest approach. Attach one attribute per row of data directly to the test method. Each attribute becomes a separate test case in the results.
+
+```csharp
+[TestClass]
+public class CalculatorTests
+{
+    [TestMethod]
+    [DataRow(1, 2, 3)]
+    [DataRow(-1, -1, -2)]
+    [DataRow(0, 5, 5)]
+    [DataRow(int.MaxValue, 0, int.MaxValue)]
+    public void Add_ReturnsExpectedSum(int a, int b, int expected)
+    {
+        var calc = new Calculator();
+        Assert.AreEqual(expected, calc.Add(a, b));
+    }
+}
+```
+
+### Custom display name
+
+By default MSTest generates a display name from the data values. Override it with `DisplayName`:
+
+```csharp
+[TestMethod]
+[DataRow("",    false, DisplayName = "Empty string is invalid")]
+[DataRow(null,  false, DisplayName = "Null is invalid")]
+[DataRow("foo@example.com", true, DisplayName = "Valid email passes")]
+public void IsValidEmail_MatchesExpected(string? input, bool expected)
+{
+    Assert.AreEqual(expected, validator.IsValidEmail(input));
+}
+```
+
+### Ignoring a specific row
+
+Set `IgnoreMessage` on a `[DataRow]` to skip just that row without skipping the others:
+
+```csharp
+[TestMethod]
+[DataRow(1, 1)]
+[DataRow(0, 0, IgnoreMessage = "Division by zero case — tracked in issue #99")]
+[DataRow(4, 2)]
+public void Divide_ValidInput_ReturnsQuotient(int dividend, int divisor)
+{
+    Assert.AreEqual(dividend / divisor, calc.Divide(dividend, divisor));
+}
+```
+
+## DynamicData
+
+`[DynamicData]` reads test data from a static property, method, or field. This is useful when the data is too large or complex to fit inside an attribute, or when it needs to be shared across multiple tests.
+
+<Tabs>
+  <Tab title="Property">
+    ```csharp
+    [TestClass]
+    public class ParserTests
+    {
+        public static IEnumerable<object[]> ParseInputs =>
+        [
+            ["2026-01-01", new DateTime(2026, 1, 1)],
+            ["2000-12-31", new DateTime(2000, 12, 31)],
+            ["1999-06-15", new DateTime(1999, 6, 15)],
+        ];
+
+        [TestMethod]
+        [DynamicData(nameof(ParseInputs))]
+        public void ParseDate_ReturnsExpectedDateTime(string input, DateTime expected)
+        {
+            DateTime result = DateParser.Parse(input);
+            Assert.AreEqual(expected, result);
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Method">
+    ```csharp
+    [TestClass]
+    public class PricingTests
+    {
+        public static IEnumerable<object[]> GetDiscountScenarios()
+        {
+            yield return ["PROMO10", 100m, 90m];
+            yield return ["PROMO20", 200m, 160m];
+            yield return ["INVALID", 50m,  50m];
+        }
+
+        [TestMethod]
+        [DynamicData(nameof(GetDiscountScenarios), DynamicDataSourceType.Method)]
+        public void ApplyDiscount_ReturnsCorrectPrice(string code, decimal original, decimal expected)
+        {
+            decimal result = pricing.ApplyDiscount(code, original);
+            Assert.AreEqual(expected, result);
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="Field">
+    ```csharp
+    [TestClass]
+    public class ValidationTests
+    {
+        public static readonly IEnumerable<object[]> InvalidPhoneNumbers =
+        [
+            ["abc"],
+            ["123"],
+            [""],
+            [null!],
+        ];
+
+        [TestMethod]
+        [DynamicData(nameof(InvalidPhoneNumbers), DynamicDataSourceType.Field)]
+        public void IsValidPhone_InvalidInput_ReturnsFalse(string? input)
+        {
+            Assert.IsFalse(validator.IsValidPhone(input));
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="External class">
+    ```csharp
+    // Data declared in a shared class
+    public static class SharedTestData
+    {
+        public static IEnumerable<object[]> Currencies =>
+        [
+            ["USD", "$"],
+            ["EUR", "€"],
+            ["GBP", "£"],
+        ];
+    }
+
+    [TestClass]
+    public class CurrencyTests
+    {
+        [TestMethod]
+        [DynamicData(nameof(SharedTestData.Currencies), typeof(SharedTestData))]
+        public void FormatCurrency_UsesCorrectSymbol(string code, string symbol)
+        {
+            string result = formatter.Format(100m, code);
+            StringAssert.Contains(result, symbol);
+        }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### Custom display name for DynamicData
+
+Provide the name of a static method that returns the display name string:
+
+```csharp
+[TestClass]
+public class MathTests
+{
+    public static IEnumerable<object[]> SqrtCases =>
+    [
+        [4.0, 2.0],
+        [9.0, 3.0],
+        [0.0, 0.0],
+    ];
+
+    public static string GetSqrtDisplayName(MethodInfo method, object[]? data)
+        => $"Sqrt({data![0]}) = {data[1]}";
+
+    [TestMethod]
+    [DynamicData(nameof(SqrtCases), DynamicDataDisplayName = nameof(GetSqrtDisplayName))]
+    public void Sqrt_ReturnsExpectedValue(double input, double expected)
+    {
+        Assert.AreEqual(expected, Math.Sqrt(input), delta: 0.001);
+    }
+}
+```
+
+The display name method must be `public static string MethodName(MethodInfo method, object[] data)`.
+
+## Custom ITestDataSource
+
+Implement `ITestDataSource` when you need to load data from an external source — a file, database, or service — or when you want full control over the display name logic.
+
+```csharp
+public interface ITestDataSource
+{
+    IEnumerable<object?[]> GetData(MethodInfo methodInfo);
+    string? GetDisplayName(MethodInfo methodInfo, object?[]? data);
+}
+```
+
+### Example: CSV file data source
+
+```csharp
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true)]
+public class CsvDataSourceAttribute : Attribute, ITestDataSource
+{
+    private readonly string _filePath;
+
+    public CsvDataSourceAttribute(string filePath)
+        => _filePath = filePath;
+
+    public IEnumerable<object?[]> GetData(MethodInfo methodInfo)
+    {
+        foreach (string line in File.ReadLines(_filePath).Skip(1)) // skip header
+        {
+            string[] parts = line.Split(',');
+            yield return parts.Cast<object?>().ToArray();
+        }
+    }
+
+    public string? GetDisplayName(MethodInfo methodInfo, object?[]? data)
+        => data is null ? null : string.Join(", ", data);
+}
+```
+
+Apply it like any built-in data source attribute:
+
+```csharp
+[TestClass]
+public class ProductImportTests
+{
+    [TestMethod]
+    [CsvDataSource("TestData/products.csv")]
+    public void ImportProduct_ValidRow_Succeeds(string sku, string name, string price)
+    {
+        var product = new Product { Sku = sku, Name = name, Price = decimal.Parse(price) };
+        Assert.IsTrue(importer.Import(product));
+    }
+}
+```
+
+### Example: JSON data source
+
+```csharp
+public class JsonDataSourceAttribute : Attribute, ITestDataSource
+{
+    private readonly string _filePath;
+    private readonly string _arrayProperty;
+
+    public JsonDataSourceAttribute(string filePath, string arrayProperty = "cases")
+    {
+        _filePath = filePath;
+        _arrayProperty = arrayProperty;
+    }
+
+    public IEnumerable<object?[]> GetData(MethodInfo methodInfo)
+    {
+        string json = File.ReadAllText(_filePath);
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement cases = doc.RootElement.GetProperty(_arrayProperty);
+
+        foreach (JsonElement item in cases.EnumerateArray())
+        {
+            yield return [item.GetProperty("input").GetString(),
+                          item.GetProperty("expected").GetString()];
+        }
+    }
+
+    public string? GetDisplayName(MethodInfo methodInfo, object?[]? data)
+        => data?[0]?.ToString();
+}
+```
+
+```csharp
+[TestMethod]
+[JsonDataSource("TestData/translations.json")]
+public void Translate_ReturnsExpectedOutput(string input, string expected)
+{
+    Assert.AreEqual(expected, translator.Translate(input, "es"));
+}
+```
+
+<Tip>
+Prefer `[DataRow]` for small, static datasets and `[DynamicData]` for computed or shared data. Reserve a custom `ITestDataSource` for cases that genuinely need an external data source.
+</Tip>

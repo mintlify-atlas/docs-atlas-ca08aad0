@@ -1,0 +1,326 @@
+---
+title: "Test classes and methods"
+description: "Learn how to define test classes and methods in MSTest using TestClass, TestMethod, and related attributes."
+---
+
+Every MSTest test lives inside a class marked with `[TestClass]` and a method marked with `[TestMethod]`. This page covers those core attributes plus the supporting attributes that control discovery, execution, and metadata.
+
+## TestClass and TestMethod
+
+`[TestClass]` marks a class as a container for tests. `[TestMethod]` marks individual methods as test cases.
+
+```csharp
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+[TestClass]
+public class CalculatorTests
+{
+    [TestMethod]
+    public void Add_TwoPositiveNumbers_ReturnsSum()
+    {
+        var calculator = new Calculator();
+        int result = calculator.Add(2, 3);
+        Assert.AreEqual(5, result);
+    }
+
+    [TestMethod]
+    public async Task DivideAsync_ValidInputs_ReturnsQuotient()
+    {
+        var calculator = new Calculator();
+        double result = await calculator.DivideAsync(10, 2);
+        Assert.AreEqual(5.0, result);
+    }
+}
+```
+
+### Test class requirements
+
+A test class must be:
+- `public` (or `internal` when `[DiscoverInternals]` is applied at the assembly level)
+- Not `static`
+- Not generic
+
+### Test method requirements
+
+A test method must be:
+- `public` (or `internal` when `[DiscoverInternals]` is applied)
+- Not `static`
+- Not generic
+- Not `abstract`
+- Return `void`, `Task`, or `ValueTask` — if `void`, it must not be `async`
+
+<Note>
+When using data source attributes like `[DataRow]` or `[DynamicData]`, you still need `[TestMethod]` on the method.
+</Note>
+
+## Running tests
+
+Discover and run all tests in a project with the .NET CLI:
+
+```bash
+dotnet test
+```
+
+Filter by test name or category:
+
+```bash
+# Run tests whose fully-qualified name contains "Calculator"
+dotnet test --filter "FullyQualifiedName~Calculator"
+
+# Run tests in a specific category
+dotnet test --filter "TestCategory=Unit"
+```
+
+## Metadata attributes
+
+These attributes attach metadata to tests. They do not affect execution order but are surfaced in test results and can be used for filtering.
+
+### TestCategory
+
+Apply one or more categories to a method, class, or assembly. Multiple `[TestCategory]` attributes are allowed.
+
+```csharp
+[TestClass]
+[TestCategory("Integration")]
+public class OrderServiceTests
+{
+    [TestMethod]
+    [TestCategory("Unit")]
+    [TestCategory("Critical")]
+    public void PlaceOrder_ValidInput_Succeeds()
+    {
+        // ...
+    }
+}
+```
+
+Filter by category at run time:
+
+```bash
+dotnet test --filter "TestCategory=Unit"
+```
+
+### Priority
+
+Sets an integer priority on a test method. The runner does not sort by priority automatically, but the value appears in test results and can be used by custom adapters.
+
+```csharp
+[TestMethod]
+[Priority(1)]
+public void HighPriorityTest()
+{
+    // ...
+}
+```
+
+### Description
+
+Attaches a human-readable description to a test method.
+
+```csharp
+[TestMethod]
+[Description("Verifies that a negative divisor throws ArgumentException.")]
+public void Divide_NegativeDivisor_ThrowsArgumentException()
+{
+    // ...
+}
+```
+
+### Owner
+
+Records the name of the person responsible for the test.
+
+```csharp
+[TestMethod]
+[Owner("alice")]
+public void ProcessPayment_ValidCard_Succeeds()
+{
+    // ...
+}
+```
+
+### WorkItem
+
+Associates a test with one or more work item IDs (for example, Azure DevOps work items). `AllowMultiple = true`, so you can apply it several times.
+
+```csharp
+[TestMethod]
+[WorkItem(1234)]
+[WorkItem(5678)]
+public void Checkout_OutOfStockItem_ReturnsError()
+{
+    // ...
+}
+```
+
+## Ignoring tests
+
+`[Ignore]` skips a test class or method. Provide a reason string so that readers know why the test is disabled.
+
+```csharp
+[TestMethod]
+[Ignore("Flaky against external service — tracked in issue #42")]
+public void FetchQuote_ReturnsValidPrice()
+{
+    // ...
+}
+```
+
+You can also ignore an entire class:
+
+```csharp
+[TestClass]
+[Ignore("Entire suite disabled pending API redesign")]
+public class LegacyPaymentTests
+{
+    // All methods skipped
+}
+```
+
+<Warning>
+`[Ignore]` is not inherited. Applying it to a base class does not cause derived classes to be ignored.
+</Warning>
+
+## Timeouts
+
+`[Timeout]` sets the maximum duration of a test in milliseconds. If the test runs longer, it is reported as failed.
+
+```csharp
+[TestMethod]
+[Timeout(5000)] // 5 seconds
+public async Task FetchData_CompletesWithinTimeout()
+{
+    var result = await httpClient.GetStringAsync("https://api.example.com/data");
+    Assert.IsNotNull(result);
+}
+```
+
+By default, the test task continues running in the background after the timeout. Set `CooperativeCancellation = true` to request graceful cancellation instead:
+
+```csharp
+[TestMethod]
+[Timeout(3000, CooperativeCancellation = true)]
+public async Task LongRunningOperation_CancelsCooperatively(CancellationToken cancellationToken)
+{
+    await DoWorkAsync(cancellationToken);
+}
+```
+
+<Info>
+With `CooperativeCancellation = true`, the test method (and all code it calls) must observe the `CancellationToken` and stop promptly. If the method does not complete after cancellation, the timeout does not force termination.
+</Info>
+
+## Retrying failing tests
+
+`[Retry]` re-runs a test method up to a specified number of additional times when it fails. This is useful for tests that interact with unreliable external dependencies.
+
+```csharp
+[TestMethod]
+[Retry(3)]
+public void SendEmail_TransientFailure_RetriesSuccessfully()
+{
+    emailService.Send("user@example.com", "Hello");
+}
+```
+
+You can also configure the delay between retries and the backoff strategy:
+
+```csharp
+[TestMethod]
+[Retry(3, MillisecondsDelayBetweenRetries = 500, BackoffType = DelayBackoffType.Exponential)]
+public void CallExternalApi_RetryWithBackoff()
+{
+    // Delays: 500 ms, 1000 ms, 2000 ms
+    var response = apiClient.Get("/status");
+    Assert.AreEqual(200, response.StatusCode);
+}
+```
+
+<Warning>
+The `[Retry(n)]` argument is the number of retry attempts *after* the first run. `[Retry(3)]` means up to 3 retries, so the test can run up to 4 times in total. The retry count must be at least 1.
+</Warning>
+
+## STA thread tests
+
+Windows COM components and some UI frameworks require the Single-Threaded Apartment (STA) model. Use `[STATestMethod]` for a single method or `[STATestClass]` to apply STA to every method in a class.
+
+<Tabs>
+  <Tab title="STATestMethod">
+    ```csharp
+    [TestClass]
+    public class ComInteropTests
+    {
+        [STATestMethod]
+        public void CreateComObject_ReturnsValidInstance()
+        {
+            var obj = new MyComObject();
+            Assert.IsNotNull(obj);
+        }
+    }
+    ```
+  </Tab>
+  <Tab title="STATestClass">
+    ```csharp
+    [STATestClass]
+    public class WpfWindowTests
+    {
+        [TestMethod]
+        public void OpenWindow_DoesNotThrow()
+        {
+            var window = new MainWindow();
+            window.Show();
+            Assert.IsTrue(window.IsVisible);
+        }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+`STATestMethodAttribute` also exposes `UseSTASynchronizationContext`, which preserves the same STA thread for `async` continuations:
+
+```csharp
+[STATestMethod(UseSTASynchronizationContext = true)]
+public async Task DispatcherOperation_RunsOnSTAThread()
+{
+    await Dispatcher.CurrentDispatcher.InvokeAsync(() =>
+    {
+        Assert.AreEqual(ApartmentState.STA, Thread.CurrentThread.GetApartmentState());
+    });
+}
+```
+
+## TestContext
+
+`TestContext` provides information about the current test run and a way to attach files and write messages. Inject it by declaring a property of type `TestContext` with a public setter — MSTest sets it automatically before each test.
+
+```csharp
+[TestClass]
+public class ReportTests
+{
+    public TestContext TestContext { get; set; } = null!;
+
+    [TestMethod]
+    public void GenerateReport_CreatesFile()
+    {
+        TestContext.WriteLine($"Running: {TestContext.TestName}");
+
+        string outputPath = Path.Combine(TestContext.TestResultsDirectory!, "report.pdf");
+        ReportGenerator.Generate(outputPath);
+
+        TestContext.AddResultFile(outputPath);
+        Assert.IsTrue(File.Exists(outputPath));
+    }
+}
+```
+
+Commonly used `TestContext` members:
+
+| Member | Description |
+|--------|-------------|
+| `TestName` | Name of the currently running test method |
+| `FullyQualifiedTestClassName` | Full class name including namespace |
+| `TestResultsDirectory` | Directory where test result files should be written |
+| `CurrentTestOutcome` | Outcome of the test so far (`Passed`, `Failed`, etc.) |
+| `WriteLine(string)` | Writes a message to the test output |
+| `AddResultFile(string)` | Attaches a file to the test result |
+| `CancellationTokenSource` | Provides a `CancellationToken` linked to the test timeout |

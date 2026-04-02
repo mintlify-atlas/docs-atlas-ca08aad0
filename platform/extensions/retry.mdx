@@ -1,0 +1,148 @@
+---
+title: "Retry failed tests"
+description: "Automatically re-run failed tests to handle transient environment failures using Microsoft.Testing.Extensions.Retry."
+---
+
+Flaky tests that fail intermittently due to network timeouts, port conflicts, or resource contention can break CI builds without reflecting a real code defect. `Microsoft.Testing.Extensions.Retry` adds a retry loop to Microsoft.Testing.Platform: after the initial run, it re-executes only the tests that failed, up to a configurable number of times.
+
+<Note>
+This extension retries tests at the test-session level — it re-runs the failing tests in a new execution pass. It is not the same as a `[Retry]` attribute applied to individual test methods, which would re-run a test within the same pass.
+</Note>
+
+## Installation
+
+```bash
+dotnet add package Microsoft.Testing.Extensions.Retry
+```
+
+<Warning>
+This extension is not supported in browser environments (`OperatingSystem.IsBrowser()`).
+</Warning>
+
+## Registration
+
+### Automatic (recommended)
+
+When `Microsoft.Testing.Platform.MSBuild` is present, the package's `TestingPlatformBuilderHook` registers the extension automatically:
+
+```csharp
+// Called automatically by Microsoft.Testing.Platform.MSBuild — shown for reference only.
+public static class TestingPlatformBuilderHook
+{
+    public static void AddExtensions(ITestApplicationBuilder testApplicationBuilder, string[] _)
+        => testApplicationBuilder.AddRetryProvider();
+}
+```
+
+### Manual
+
+```csharp
+using Microsoft.Testing.Extensions;
+using Microsoft.Testing.Platform.Builder;
+
+ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args);
+
+builder.RegisterTestFramework(/* ... */);
+builder.AddRetryProvider();
+
+using ITestApplication app = await builder.BuildAsync();
+return await app.RunAsync();
+```
+
+`AddRetryProvider()` is defined on `RetryExtensions`:
+
+```csharp
+public static class RetryExtensions
+{
+    [UnsupportedOSPlatform("browser")]
+    public static void AddRetryProvider(this ITestApplicationBuilder builder);
+}
+```
+
+## Command-line options
+
+### `--retry-failed-tests <count>`
+
+Enables retry and specifies the maximum number of retry attempts. `<count>` must be a positive integer.
+
+```bash
+# Retry failed tests up to 3 times.
+dotnet run -- --retry-failed-tests 3
+```
+
+After the initial run, the retry orchestrator checks for failures. If any tests failed, it runs them again. This repeats until either all tests pass or the retry limit is reached.
+
+### `--retry-failed-tests-max-percentage <percentage>`
+
+Stops retrying if more than `<percentage>` percent of the total tests fail. This guard prevents the retry loop from consuming excessive time when a systemic failure (such as a missing dependency) causes most tests to fail.
+
+```bash
+# Stop retrying if more than 20% of tests fail.
+dotnet run -- --retry-failed-tests 3 --retry-failed-tests-max-percentage 20
+```
+
+<Note>
+`--retry-failed-tests-max-percentage` requires `--retry-failed-tests` and cannot be combined with `--retry-failed-tests-max-tests`.
+</Note>
+
+### `--retry-failed-tests-max-tests <count>`
+
+Stops retrying if more than `<count>` tests fail in a single pass. Like `--retry-failed-tests-max-percentage`, this is a circuit breaker for systemic failures.
+
+```bash
+# Stop retrying if more than 10 tests fail.
+dotnet run -- --retry-failed-tests 3 --retry-failed-tests-max-tests 10
+```
+
+<Note>
+`--retry-failed-tests-max-tests` requires `--retry-failed-tests` and cannot be combined with `--retry-failed-tests-max-percentage`.
+</Note>
+
+## How the retry mechanism works
+
+<Steps>
+  <Step title="Initial run">
+    All tests execute normally. The `RetryDataConsumer` collects the outcome of each test.
+  </Step>
+  <Step title="Failure check">
+    After the session ends, the `RetryOrchestrator` examines the results. If there are no failures, or if a circuit-breaker threshold is exceeded, no retry is performed.
+  </Step>
+  <Step title="Filtered re-run">
+    The `RetryExecutionFilterFactory` injects a filter that limits the next pass to only the tests that failed. The test host is re-invoked with this filter active.
+  </Step>
+  <Step title="Repeat">
+    Steps 2–3 repeat until all tests pass or the retry count is exhausted. The final exit code reflects the outcome of the last attempt.
+  </Step>
+</Steps>
+
+## Validation rules
+
+The platform validates option combinations before running:
+
+| Combination | Result |
+|---|---|
+| `--retry-failed-tests-max-percentage` without `--retry-failed-tests` | Error |
+| `--retry-failed-tests-max-tests` without `--retry-failed-tests` | Error |
+| `--retry-failed-tests-max-percentage` and `--retry-failed-tests-max-tests` together | Error — cannot mix the two guard types |
+
+## CI example
+
+```yaml
+# azure-pipelines.yml
+- script: |
+    dotnet run --project MyTests -- \
+      --retry-failed-tests 2 \
+      --retry-failed-tests-max-percentage 25
+  displayName: Run tests with retry
+```
+
+## Difference from per-test retry attributes
+
+Some test frameworks (MSTest, NUnit, xUnit extensions) support a `[Retry]` attribute or similar mechanism that re-runs a single test method within the same execution pass. `Microsoft.Testing.Extensions.Retry` operates at a higher level:
+
+| | `[Retry]` attribute | `--retry-failed-tests` extension |
+|---|---|---|
+| Scope | Single test method | Entire set of failed tests |
+| Mechanism | Framework re-invokes the test method in the same process | Platform re-invokes the test host process |
+| Works across test frameworks | No — framework-specific | Yes — platform-level |
+| Guards against systemic failure | No | Yes — via `--retry-failed-tests-max-*` |

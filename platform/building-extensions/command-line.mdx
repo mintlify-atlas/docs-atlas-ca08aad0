@@ -1,0 +1,382 @@
+---
+title: "Adding command-line options"
+description: "Learn how to implement ICommandLineOptionsProvider to add custom flags to your extension, validate arguments, and read option values at runtime."
+---
+
+Extensions can contribute their own command-line options to the test host. The platform merges all registered options and handles parsing before any extension is activated. This allows options like `--my-filter fast` to be validated early and read from anywhere in an extension.
+
+## The ICommandLineOptionsProvider interface
+
+```csharp
+// Microsoft.Testing.Platform.Extensions.CommandLine
+public interface ICommandLineOptionsProvider : IExtension
+{
+    // Return all options your extension contributes
+    IReadOnlyCollection<CommandLineOption> GetCommandLineOptions();
+
+    // Validate the raw string arguments for a single option
+    Task<ValidationResult> ValidateOptionArgumentsAsync(
+        CommandLineOption commandOption,
+        string[] arguments);
+
+    // Cross-validate options against each other (called with all options in scope)
+    Task<ValidationResult> ValidateCommandLineOptionsAsync(
+        ICommandLineOptions commandLineOptions);
+}
+```
+
+Like every extension, `ICommandLineOptionsProvider` also inherits `IExtension`:
+
+```csharp
+public interface IExtension
+{
+    string Uid { get; }
+    string Version { get; }
+    string DisplayName { get; }
+    string Description { get; }
+    Task<bool> IsEnabledAsync();
+}
+```
+
+---
+
+## Defining options with CommandLineOption
+
+Each option is represented by a `CommandLineOption` value:
+
+```csharp
+// Microsoft.Testing.Platform.Extensions.CommandLine
+public sealed class CommandLineOption
+{
+    // Public constructor for non-built-in extensions:
+    public CommandLineOption(
+        string name,           // option name without leading "--"
+        string description,    // shown in --help
+        ArgumentArity arity,   // how many values the option accepts
+        bool isHidden);        // hide from --help output
+
+    public string   Name                { get; }
+    public string   Description         { get; }
+    public ArgumentArity Arity          { get; }
+    public bool     IsHidden            { get; }
+    public string?  ObsolescenceMessage { get; }
+}
+```
+
+### ArgumentArity
+
+`ArgumentArity` constrains how many values a user may provide for an option:
+
+```csharp
+// Microsoft.Testing.Platform.Extensions.CommandLine
+public readonly struct ArgumentArity
+{
+    public static readonly ArgumentArity Zero        = new(0, 0);        // flag, no value
+    public static readonly ArgumentArity ZeroOrOne   = new(0, 1);        // optional value
+    public static readonly ArgumentArity ZeroOrMore  = new(0, int.MaxValue);
+    public static readonly ArgumentArity OneOrMore   = new(1, int.MaxValue);
+    public static readonly ArgumentArity ExactlyOne  = new(1, 1);        // required single value
+
+    public int Min { get; }
+    public int Max { get; }
+}
+```
+
+| Arity | Example usage |
+|---|---|
+| `Zero` | `--verbose` (flag only, no value) |
+| `ExactlyOne` | `--output path/to/dir` |
+| `ZeroOrOne` | `--timeout` or `--timeout 30` |
+| `OneOrMore` | `--filter fast --filter slow` |
+
+---
+
+## Reading option values at runtime
+
+`ICommandLineOptions` is available from `IServiceProvider` and provides two methods:
+
+```csharp
+// Microsoft.Testing.Platform.CommandLine
+public interface ICommandLineOptions
+{
+    bool IsOptionSet(string optionName);
+
+    bool TryGetOptionArgumentList(
+        string optionName,
+        [NotNullWhen(true)] out string[]? arguments);
+}
+```
+
+Pass the option **name** (without `--`) to both methods.
+
+---
+
+## Registering a provider
+
+Add the provider via `ITestApplicationBuilder.CommandLine`:
+
+```csharp
+// Microsoft.Testing.Platform.CommandLine
+public interface ICommandLineManager
+{
+    void AddProvider(Func<ICommandLineOptionsProvider> commandLineProviderFactory);
+}
+```
+
+```csharp
+ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args);
+
+// Register your framework, then add options
+builder.RegisterTestFramework(
+    _ => new TestFrameworkCapabilities(),
+    (caps, sp) => new MyAdapter(sp));
+
+builder.CommandLine.AddProvider(() => new MyCommandLineProvider());
+```
+
+---
+
+## Complete working example
+
+The following example adds a `--my-filter` option that accepts one or more test-name patterns and a `--my-verbose` flag. The adapter reads these values during `ExecuteRequestAsync`.
+
+<Steps>
+  <Step title="Implement ICommandLineOptionsProvider">
+
+```csharp
+using Microsoft.Testing.Platform.CommandLine;
+using Microsoft.Testing.Platform.Extensions;
+using Microsoft.Testing.Platform.Extensions.CommandLine;
+
+public sealed class MyCommandLineProvider : ICommandLineOptionsProvider
+{
+    public const string FilterOption  = "my-filter";
+    public const string VerboseOption = "my-verbose";
+
+    // IExtension identity
+    public string Uid         => nameof(MyCommandLineProvider);
+    public string Version     => "1.0.0";
+    public string DisplayName => "My Framework CLI";
+    public string Description => "Provides --my-filter and --my-verbose options.";
+
+    public Task<bool> IsEnabledAsync() => Task.FromResult(true);
+
+    public IReadOnlyCollection<CommandLineOption> GetCommandLineOptions()
+        =>
+        [
+            new CommandLineOption(
+                name: FilterOption,
+                description: "Filter tests by name substring (repeatable).",
+                arity: ArgumentArity.OneOrMore,
+                isHidden: false),
+
+            new CommandLineOption(
+                name: VerboseOption,
+                description: "Enable verbose output.",
+                arity: ArgumentArity.Zero,
+                isHidden: false),
+        ];
+
+    public Task<ValidationResult> ValidateOptionArgumentsAsync(
+        CommandLineOption commandOption,
+        string[] arguments)
+    {
+        // Validate individual option values.
+        if (commandOption.Name == FilterOption)
+        {
+            foreach (string arg in arguments)
+            {
+                if (string.IsNullOrWhiteSpace(arg))
+                {
+                    return Task.FromResult(
+                        ValidationResult.Invalid("--my-filter value must not be blank."));
+                }
+            }
+        }
+
+        return Task.FromResult(ValidationResult.Valid());
+    }
+
+    public Task<ValidationResult> ValidateCommandLineOptionsAsync(
+        ICommandLineOptions commandLineOptions)
+    {
+        // Cross-option validation: no restrictions here.
+        return Task.FromResult(ValidationResult.Valid());
+    }
+}
+```
+
+  </Step>
+  <Step title="Read option values in the adapter">
+
+```csharp
+using Microsoft.Testing.Platform.CommandLine;
+using Microsoft.Testing.Platform.Extensions.Messages;
+using Microsoft.Testing.Platform.Extensions.TestFramework;
+using Microsoft.Testing.Platform.Messages;
+
+public sealed class MyAdapter : ITestFramework, IDataProducer
+{
+    private readonly ICommandLineOptions _commandLine;
+
+    public MyAdapter(IServiceProvider serviceProvider)
+    {
+        // ICommandLineOptions is registered by the platform
+        _commandLine = (ICommandLineOptions)serviceProvider
+            .GetService(typeof(ICommandLineOptions))!;
+    }
+
+    public string Uid         => nameof(MyAdapter);
+    public string Version     => "1.0.0";
+    public string DisplayName => "My Adapter";
+    public string Description => "Reads --my-filter and --my-verbose.";
+
+    public Type[] DataTypesProduced => [typeof(TestNodeUpdateMessage)];
+
+    public Task<bool> IsEnabledAsync() => Task.FromResult(true);
+
+    public Task<CreateTestSessionResult> CreateTestSessionAsync(CreateTestSessionContext ctx)
+        => Task.FromResult(new CreateTestSessionResult { IsSuccess = true });
+
+    public Task<CloseTestSessionResult> CloseTestSessionAsync(CloseTestSessionContext ctx)
+        => Task.FromResult(new CloseTestSessionResult { IsSuccess = true });
+
+    public async Task ExecuteRequestAsync(ExecuteRequestContext context)
+    {
+        try
+        {
+            bool verbose = _commandLine.IsOptionSet(MyCommandLineProvider.VerboseOption);
+
+            string[] filters = [];
+            _commandLine.TryGetOptionArgumentList(
+                MyCommandLineProvider.FilterOption,
+                out filters!);
+
+            IEnumerable<MyTest> testsToRun = DiscoverTests();
+
+            if (filters is { Length: > 0 })
+            {
+                testsToRun = testsToRun.Where(
+                    t => filters.Any(f => t.Name.Contains(f, StringComparison.OrdinalIgnoreCase)));
+            }
+
+            foreach (MyTest test in testsToRun)
+            {
+                if (verbose)
+                {
+                    Console.WriteLine($"Running: {test.Name}");
+                }
+
+                bool passed = await test.RunAsync(context.CancellationToken);
+
+                var node = new TestNode
+                {
+                    Uid         = new TestNodeUid(test.Name),
+                    DisplayName = test.Name,
+                    Properties  = new PropertyBag(
+                        passed
+                            ? PassedTestNodeStateProperty.CachedInstance
+                            : new FailedTestNodeStateProperty("Test failed")),
+                };
+
+                await context.MessageBus.PublishAsync(
+                    this,
+                    new TestNodeUpdateMessage(context.Request.Session.SessionUid, node));
+            }
+        }
+        finally
+        {
+            context.Complete();
+        }
+    }
+
+    private static IEnumerable<MyTest> DiscoverTests() => [];
+}
+```
+
+  </Step>
+  <Step title="Register both components in Program.cs">
+
+```csharp
+using Microsoft.Testing.Platform.Builder;
+using Microsoft.Testing.Platform.Capabilities.TestFramework;
+
+ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args);
+
+builder.RegisterTestFramework(
+    _ => new TestFrameworkCapabilities(),
+    (caps, sp) => new MyAdapter(sp));
+
+builder.CommandLine.AddProvider(() => new MyCommandLineProvider());
+
+using ITestApplication app = await builder.BuildAsync();
+return await app.RunAsync();
+```
+
+  </Step>
+</Steps>
+
+After building, users can pass the options:
+
+```bash
+dotnet run -- --my-filter "Login" --my-filter "Logout"
+dotnet run -- --my-verbose
+dotnet run -- --help   # shows all registered options including yours
+```
+
+---
+
+## Conditional extension activation
+
+A common pattern is to enable an extension only when a particular option is present. Return `false` from `IsEnabledAsync` when the option is absent so the platform skips the extension entirely:
+
+```csharp
+public sealed class ConditionalExtension : ITestHostExtension
+{
+    private readonly ICommandLineOptions _commandLine;
+
+    public ConditionalExtension(IServiceProvider serviceProvider)
+    {
+        _commandLine = (ICommandLineOptions)serviceProvider
+            .GetService(typeof(ICommandLineOptions))!;
+    }
+
+    public string Uid         => nameof(ConditionalExtension);
+    public string Version     => "1.0.0";
+    public string DisplayName => "Conditional Extension";
+    public string Description => "Only active when --my-feature is set.";
+
+    // Only active when the user explicitly passes --my-feature
+    public Task<bool> IsEnabledAsync()
+        => Task.FromResult(_commandLine.IsOptionSet("my-feature"));
+}
+```
+
+<Tip>
+Use `IsEnabledAsync` to avoid costly initialization when an extension's flag is not supplied. This is especially valuable for extensions that open network connections or load large assemblies.
+</Tip>
+
+---
+
+## Cross-option validation
+
+`ValidateCommandLineOptionsAsync` receives the *full* set of parsed options (from all providers), so you can enforce constraints between your options and options from other extensions:
+
+```csharp
+public Task<ValidationResult> ValidateCommandLineOptionsAsync(
+    ICommandLineOptions commandLineOptions)
+{
+    bool hasFilter  = commandLineOptions.IsOptionSet(FilterOption);
+    bool hasVerbose = commandLineOptions.IsOptionSet(VerboseOption);
+
+    // Example: --my-verbose requires --my-filter
+    if (hasVerbose && !hasFilter)
+    {
+        return Task.FromResult(
+            ValidationResult.Invalid(
+                "--my-verbose requires at least one --my-filter value."));
+    }
+
+    return Task.FromResult(ValidationResult.Valid());
+}
+```

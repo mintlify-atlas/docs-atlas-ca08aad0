@@ -1,0 +1,388 @@
+---
+title: "Building a test framework adapter"
+description: "Learn how to implement ITestFramework to integrate a custom test engine with Microsoft.Testing.Platform, declare capabilities, manage lifecycle, and bridge existing VSTest-based frameworks."
+---
+
+A *test framework adapter* is the component that Microsoft.Testing.Platform calls to discover and run tests. It is the only required extension — every test application must register exactly one.
+
+## The ITestFramework interface
+
+`ITestFramework` extends `IExtension` and adds three session-lifecycle methods:
+
+```csharp
+// Microsoft.Testing.Platform.Extensions.TestFramework
+public interface ITestFramework : IExtension
+{
+    Task<CreateTestSessionResult> CreateTestSessionAsync(CreateTestSessionContext context);
+    Task ExecuteRequestAsync(ExecuteRequestContext context);
+    Task<CloseTestSessionResult> CloseTestSessionAsync(CloseTestSessionContext context);
+}
+
+// Base identity contract
+public interface IExtension
+{
+    string Uid { get; }
+    string Version { get; }
+    string DisplayName { get; }
+    string Description { get; }
+    Task<bool> IsEnabledAsync();
+}
+```
+
+| Method | When called | Responsibility |
+|---|---|---|
+| `CreateTestSessionAsync` | Once per run, before any requests | Set up connections, warm caches, open files |
+| `ExecuteRequestAsync` | Once per request (discovery or execution) | Enumerate / run tests and publish results |
+| `CloseTestSessionAsync` | Once per run, after all requests | Flush results, release resources |
+
+### Context objects
+
+**`CreateTestSessionContext`** and **`CloseTestSessionContext`** both carry:
+
+```csharp
+public sealed class CreateTestSessionContext : TestSessionContext
+{
+    public CancellationToken CancellationToken { get; }
+}
+
+public class TestSessionContext
+{
+    public SessionUid SessionUid { get; }
+}
+```
+
+**`ExecuteRequestContext`** carries the request itself plus the message bus:
+
+```csharp
+public sealed class ExecuteRequestContext
+{
+    public IRequest Request { get; }
+    public IMessageBus MessageBus { get; }
+    public CancellationToken CancellationToken { get; }
+
+    // Must be called when the adapter has finished processing the request
+    public void Complete();
+}
+```
+
+<Warning>
+Always call `context.Complete()` at the end of `ExecuteRequestAsync`, even when an exception is thrown. Failing to do so causes the test run to hang indefinitely.
+</Warning>
+
+### Result objects
+
+```csharp
+public sealed class CreateTestSessionResult
+{
+    public bool IsSuccess { get; set; }
+    public string? WarningMessage { get; set; }
+    public string? ErrorMessage { get; set; }
+}
+
+public sealed class CloseTestSessionResult
+{
+    public bool IsSuccess { get; set; }
+    public string? WarningMessage { get; set; }
+    public string? ErrorMessage { get; set; }
+}
+```
+
+---
+
+## Capabilities
+
+Capabilities let the platform negotiate optional features with the adapter before running tests. Your adapter must also implement `ITestFrameworkCapabilities`, which is a thin wrapper around a list of `ITestFrameworkCapability` objects.
+
+```csharp
+// Microsoft.Testing.Platform.Capabilities.TestFramework
+public interface ITestFrameworkCapabilities : ICapabilities<ITestFrameworkCapability>;
+
+public interface ICapabilities<TCapability>
+    where TCapability : ICapability
+{
+    IReadOnlyCollection<TCapability> Capabilities { get; }
+}
+
+public interface ITestFrameworkCapability : ICapability;
+```
+
+The platform ships two built-in capability interfaces you can optionally implement:
+
+```csharp
+// Declare support for graceful cancellation (used with --maximum-failed-tests)
+[Experimental("TPEXP")]
+public interface IGracefulStopTestExecutionCapability : ITestFrameworkCapability
+{
+    Task StopTestExecutionAsync(CancellationToken cancellationToken);
+}
+```
+
+A minimal capabilities object that advertises no optional features:
+
+```csharp
+using Microsoft.Testing.Platform.Capabilities.TestFramework;
+
+public sealed class MyFrameworkCapabilities : ITestFrameworkCapabilities
+{
+    public IReadOnlyCollection<ITestFrameworkCapability> Capabilities { get; } = [];
+}
+```
+
+Alternatively, use the built-in `TestFrameworkCapabilities` class:
+
+```csharp
+// Pass capabilities as params
+var capabilities = new TestFrameworkCapabilities(new MyGracefulStop());
+```
+
+---
+
+## Registering the adapter
+
+Call `RegisterTestFramework` on `ITestApplicationBuilder`. You provide two factories: one that produces capabilities (given only the service provider), and one that produces the adapter (given capabilities plus the service provider).
+
+```csharp
+ITestApplicationBuilder RegisterTestFramework(
+    Func<IServiceProvider, ITestFrameworkCapabilities> capabilitiesFactory,
+    Func<ITestFrameworkCapabilities, IServiceProvider, ITestFramework> frameworkFactory);
+```
+
+### Minimal example
+
+```csharp
+using Microsoft.Testing.Platform.Builder;
+using Microsoft.Testing.Platform.Capabilities.TestFramework;
+using Microsoft.Testing.Platform.Extensions.Messages;
+using Microsoft.Testing.Platform.Extensions.TestFramework;
+
+// Program.cs
+ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args);
+
+builder.RegisterTestFramework(
+    capabilitiesFactory: _ => new TestFrameworkCapabilities(),
+    frameworkFactory: (caps, services) => new MinimalAdapter(services));
+
+using ITestApplication app = await builder.BuildAsync();
+return await app.RunAsync();
+```
+
+---
+
+## Implementing a minimal adapter
+
+The adapter must also implement `IDataProducer` to declare which message types it will publish to the bus.
+
+```csharp
+using Microsoft.Testing.Platform.Capabilities.TestFramework;
+using Microsoft.Testing.Platform.Extensions.Messages;
+using Microsoft.Testing.Platform.Extensions.TestFramework;
+using Microsoft.Testing.Platform.Messages;
+
+public sealed class MinimalAdapter : ITestFramework, IDataProducer
+{
+    private readonly IServiceProvider _serviceProvider;
+
+    public MinimalAdapter(IServiceProvider serviceProvider)
+        => _serviceProvider = serviceProvider;
+
+    // IExtension identity
+    public string Uid         => nameof(MinimalAdapter);
+    public string Version     => "1.0.0";
+    public string DisplayName => "Minimal Test Adapter";
+    public string Description => "A minimal ITestFramework implementation.";
+
+    // IDataProducer — declare every message type this adapter may publish
+    public Type[] DataTypesProduced => [typeof(TestNodeUpdateMessage)];
+
+    public Task<bool> IsEnabledAsync() => Task.FromResult(true);
+
+    public Task<CreateTestSessionResult> CreateTestSessionAsync(CreateTestSessionContext context)
+        => Task.FromResult(new CreateTestSessionResult { IsSuccess = true });
+
+    public Task<CloseTestSessionResult> CloseTestSessionAsync(CloseTestSessionContext context)
+        => Task.FromResult(new CloseTestSessionResult { IsSuccess = true });
+
+    public async Task ExecuteRequestAsync(ExecuteRequestContext context)
+    {
+        try
+        {
+            // Discover and run whatever tests exist in this assembly.
+            // Publish a TestNodeUpdateMessage for each test result.
+            var testNode = new TestNode
+            {
+                Uid = new TestNodeUid("MyTest.SampleTest"),
+                DisplayName = "SampleTest",
+                Properties = new PropertyBag(PassedTestNodeStateProperty.CachedInstance),
+            };
+
+            await context.MessageBus.PublishAsync(
+                this,
+                new TestNodeUpdateMessage(context.Request.Session.SessionUid, testNode));
+        }
+        finally
+        {
+            // Always complete the request
+            context.Complete();
+        }
+    }
+}
+```
+
+<Note>
+`TestNodeUid` must be stable across runs so that tools can filter, retry, and track individual tests. Use a fully-qualified method name or similar deterministic identifier.
+</Note>
+
+---
+
+## Lifecycle extensions
+
+### IAsyncInitializableExtension
+
+Implement this interface when your adapter needs to perform async setup after it has been constructed but before the first request arrives. The platform calls `InitializeAsync` automatically.
+
+```csharp
+public interface IAsyncInitializableExtension
+{
+    Task InitializeAsync();
+}
+```
+
+```csharp
+public sealed class MinimalAdapter : ITestFramework, IDataProducer, IAsyncInitializableExtension
+{
+    private MyTestEngine? _engine;
+
+    public async Task InitializeAsync()
+    {
+        _engine = await MyTestEngine.CreateAsync();
+    }
+
+    public async Task ExecuteRequestAsync(ExecuteRequestContext context)
+    {
+        // _engine is guaranteed to be initialized here
+        await _engine!.RunAsync(context);
+        context.Complete();
+    }
+
+    // ... other members
+}
+```
+
+### IAsyncCleanableExtension
+
+Implement this interface to release resources after the session ends. The platform calls `CleanupAsync` automatically after `CloseTestSessionAsync`.
+
+```csharp
+public interface IAsyncCleanableExtension
+{
+    Task CleanupAsync();
+}
+```
+
+```csharp
+public sealed class MinimalAdapter : ITestFramework, IDataProducer, IAsyncCleanableExtension
+{
+    private MyTestEngine? _engine;
+
+    public async Task CleanupAsync()
+    {
+        if (_engine != null)
+        {
+            await _engine.DisposeAsync();
+        }
+    }
+
+    // ... other members
+}
+```
+
+---
+
+## Bridging a VSTest-based framework
+
+If you already have a test framework that targets the VSTest (`Microsoft.TestPlatform`) APIs, use the `VSTestBridgedTestFrameworkBase` class from the `Microsoft.Testing.Extensions.VSTestBridge` package. It implements `ITestFramework` and `IDataProducer` and translates `ExecuteRequestContext` into VSTest-style `DiscoverTests` / `RunTests` calls.
+
+```csharp
+// From Microsoft.Testing.Extensions.VSTestBridge
+public abstract class VSTestBridgedTestFrameworkBase : ITestFramework, IDataProducer
+{
+    protected VSTestBridgedTestFrameworkBase(
+        IServiceProvider serviceProvider,
+        ITestFrameworkCapabilities capabilities);
+
+    // Override to handle test discovery
+    protected abstract Task DiscoverTestsAsync(
+        VSTestDiscoverTestExecutionRequest request,
+        IMessageBus messageBus,
+        CancellationToken cancellationToken);
+
+    // Override to handle test execution
+    protected abstract Task RunTestsAsync(
+        VSTestRunTestExecutionRequest request,
+        IMessageBus messageBus,
+        CancellationToken cancellationToken);
+}
+```
+
+### Concrete bridge example
+
+```csharp
+using Microsoft.Testing.Extensions.VSTestBridge;
+using Microsoft.Testing.Extensions.VSTestBridge.Requests;
+using Microsoft.Testing.Platform.Capabilities.TestFramework;
+using Microsoft.Testing.Platform.Extensions.TestFramework;
+using Microsoft.Testing.Platform.Messages;
+
+public sealed class MyBridgedAdapter : VSTestBridgedTestFrameworkBase
+{
+    public MyBridgedAdapter(IServiceProvider sp, ITestFrameworkCapabilities caps)
+        : base(sp, caps) { }
+
+    public override string Uid         => nameof(MyBridgedAdapter);
+    public override string Version     => "1.0.0";
+    public override string DisplayName => "My Bridged Framework";
+    public override string Description => "VSTest bridge for My Framework";
+
+    public override Task<bool> IsEnabledAsync() => Task.FromResult(true);
+
+    public override Task<CreateTestSessionResult> CreateTestSessionAsync(
+        CreateTestSessionContext context)
+        => Task.FromResult(new CreateTestSessionResult { IsSuccess = true });
+
+    public override Task<CloseTestSessionResult> CloseTestSessionAsync(
+        CloseTestSessionContext context)
+        => Task.FromResult(new CloseTestSessionResult { IsSuccess = true });
+
+    protected override async Task DiscoverTestsAsync(
+        VSTestDiscoverTestExecutionRequest request,
+        IMessageBus messageBus,
+        CancellationToken cancellationToken)
+    {
+        // Use the VSTest IDiscoveryContext / ITestCaseDiscoverySink
+        // available on 'request' to enumerate test cases.
+        await Task.CompletedTask;
+    }
+
+    protected override async Task RunTestsAsync(
+        VSTestRunTestExecutionRequest request,
+        IMessageBus messageBus,
+        CancellationToken cancellationToken)
+    {
+        // Use the VSTest IRunContext / IFrameworkHandle
+        // available on 'request' to execute test cases.
+        await Task.CompletedTask;
+    }
+}
+```
+
+Registration is identical to any other adapter:
+
+```csharp
+builder.RegisterTestFramework(
+    _ => new TestFrameworkCapabilities(),
+    (caps, sp) => new MyBridgedAdapter(sp, caps));
+```
+
+<Tip>
+The bridge automatically translates `TestResult` objects posted to the VSTest `IFrameworkHandle` into `TestNodeUpdateMessage` objects on the platform's message bus. You only need to implement the VSTest-style logic; the translation is handled for you.
+</Tip>

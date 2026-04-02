@@ -1,0 +1,296 @@
+---
+title: "Crash and hang dumps"
+description: "Capture memory dumps automatically when your test process crashes or stops responding, using Microsoft.Testing.Extensions.CrashDump and Microsoft.Testing.Extensions.HangDump."
+---
+
+Two complementary extensions help you diagnose hard-to-reproduce test failures that result in process crashes or deadlocks:
+
+- **CrashDump** — captures a dump when the test host process terminates due to an unhandled exception or access violation.
+- **HangDump** — captures a dump when the test host process exceeds a configurable timeout without any observable activity (tests running, heartbeats reported, etc.).
+
+Both produce `.dmp` files that you can analyze with Visual Studio, WinDbg, or the `dotnet-dump` CLI tool.
+
+<Tabs>
+  <Tab title="Crash dump">
+
+## CrashDump
+
+`Microsoft.Testing.Extensions.CrashDump` hooks into the .NET runtime's crash reporting mechanism to capture a memory snapshot the moment the process terminates abnormally.
+
+### Platform support
+
+| Platform | .NET Core / .NET 5+ | .NET Framework |
+|---|---|---|
+| Windows | Supported | Ignored (no-op) |
+| Linux | Supported | Not applicable |
+| macOS | Supported (analyze on macOS only) | Not applicable |
+
+### Installation
+
+```bash
+dotnet add package Microsoft.Testing.Extensions.CrashDump
+```
+
+### Registration
+
+#### Automatic (recommended)
+
+When `Microsoft.Testing.Platform.MSBuild` is present, the extension registers automatically via its `TestingPlatformBuilderHook`.
+
+#### Manual
+
+```csharp
+using Microsoft.Testing.Extensions;
+using Microsoft.Testing.Platform.Builder;
+
+ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args);
+
+builder.RegisterTestFramework(/* ... */);
+
+// ignoreIfNotSupported: true silently disables the extension on .NET Framework
+// instead of throwing PlatformNotSupportedException.
+builder.AddCrashDumpProvider(ignoreIfNotSupported: true);
+
+using ITestApplication app = await builder.BuildAsync();
+return await app.RunAsync();
+```
+
+`AddCrashDumpProvider()` is defined on `CrashDumpExtensions`:
+
+```csharp
+public static class CrashDumpExtensions
+{
+    public static void AddCrashDumpProvider(
+        this ITestApplicationBuilder builder,
+        bool ignoreIfNotSupported = false);
+}
+```
+
+Setting `ignoreIfNotSupported: true` is recommended for projects that multi-target .NET Framework and .NET Core.
+
+### Command-line options
+
+#### `--crashdump`
+
+Enables crash dump collection. Without this flag the extension is registered but inactive.
+
+```bash
+dotnet run -- --crashdump
+```
+
+The dump is written to the current working directory with an auto-generated name.
+
+#### `--crashdump-filename <filename>`
+
+Sets the output file name for the dump.
+
+```bash
+dotnet run -- --crashdump --crashdump-filename mytest.dmp
+```
+
+#### `--crashdump-type <type>`
+
+Controls how much memory is captured. Valid values (case-insensitive):
+
+| Value | Description |
+|---|---|
+| `Mini` | Minimal — thread stacks and a small selection of memory. Fast and small. |
+| `Heap` | Thread stacks and managed heap. Good for most .NET debugging. |
+| `Triage` | Minimal information, suitable for automated collection pipelines. |
+| `Full` | Complete process memory. Largest and most detailed. |
+
+```bash
+dotnet run -- --crashdump --crashdump-type Heap
+```
+
+  </Tab>
+  <Tab title="Hang dump">
+
+## HangDump
+
+`Microsoft.Testing.Extensions.HangDump` monitors the test host process for activity. If no heartbeat is received within the configured timeout, it captures a memory dump of the hung process and terminates the run.
+
+### Platform support
+
+Not supported on `browser`, `ios`, or `tvos` targets.
+
+### Installation
+
+```bash
+dotnet add package Microsoft.Testing.Extensions.HangDump
+```
+
+### Registration
+
+#### Automatic (recommended)
+
+When `Microsoft.Testing.Platform.MSBuild` is present, the extension registers automatically via its `TestingPlatformBuilderHook`.
+
+#### Manual
+
+```csharp
+using Microsoft.Testing.Extensions;
+using Microsoft.Testing.Platform.Builder;
+
+ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args);
+
+builder.RegisterTestFramework(/* ... */);
+builder.AddHangDumpProvider();
+
+using ITestApplication app = await builder.BuildAsync();
+return await app.RunAsync();
+```
+
+`AddHangDumpProvider()` is defined on `HangDumpExtensions`:
+
+```csharp
+public static class HangDumpExtensions
+{
+    [UnsupportedOSPlatform("browser")]
+    [UnsupportedOSPlatform("ios")]
+    [UnsupportedOSPlatform("tvos")]
+    public static void AddHangDumpProvider(this ITestApplicationBuilder builder);
+}
+```
+
+### Command-line options
+
+#### `--hangdump`
+
+Enables hang detection and dump collection. The extension is inactive without this flag.
+
+```bash
+dotnet run -- --hangdump
+```
+
+#### `--hangdump-timeout <duration>`
+
+Sets the inactivity timeout. The default is `30m`. The parser accepts the following formats:
+
+| Format | Example | Meaning |
+|---|---|---|
+| Seconds | `90s` | 90 seconds |
+| Minutes | `5m` | 5 minutes |
+| Hours | `1.5h` | 1.5 hours |
+
+```bash
+dotnet run -- --hangdump --hangdump-timeout 5m
+```
+
+<Note>
+`--hangdump-timeout`, `--hangdump-filename`, and `--hangdump-type` all require `--hangdump` to be set. Supplying them without `--hangdump` is a validation error.
+</Note>
+
+#### `--hangdump-filename <filename>`
+
+Sets the output file name for the dump.
+
+```bash
+dotnet run -- --hangdump --hangdump-filename hang.dmp
+```
+
+#### `--hangdump-type <type>`
+
+Controls the dump contents. Valid values depend on the runtime:
+
+**On .NET Core / .NET 5+:**
+
+| Value | Description |
+|---|---|
+| `Mini` | Thread stacks and minimal memory. |
+| `Heap` | Thread stacks and managed heap. |
+| `Triage` | Triage-level information. |
+| `Full` | Complete process memory. |
+| `None` | Trigger the hang detection event without writing a dump file. |
+
+**On .NET Framework:**
+
+`Mini`, `Heap`, `Full`, `None` (Triage is not available).
+
+```bash
+dotnet run -- --hangdump --hangdump-type Full
+```
+
+  </Tab>
+</Tabs>
+
+## Analyzing dump files
+
+Once you have a `.dmp` file you can analyze it with several tools:
+
+<CodeGroup>
+
+```bash dotnet-dump
+# Install the global tool (once)
+dotnet tool install --global dotnet-dump
+
+# Analyze a dump
+dotnet-dump analyze mytest.dmp
+
+# Inside the interactive session:
+# List threads
+clrthreads
+
+# Show the managed call stack for the current thread
+clrstack
+
+# Dump all threads' stacks
+clrstack -all
+```
+
+```powershell WinDbg (Windows)
+# Open the dump in WinDbg, then:
+
+# Load the SOS debugging extension
+.loadby sos clrjit
+
+# Show all managed threads
+!threads
+
+# Show managed call stacks
+!clrstack
+
+# Dump heap statistics
+!dumpheap -stat
+```
+
+</CodeGroup>
+
+<Tip>
+For .NET Core dumps on Linux, `dotnet-dump` is the recommended tool. For Windows, both `dotnet-dump` and WinDbg with the SOS extension work well.
+</Tip>
+
+## Using both extensions together
+
+You can register both extensions simultaneously to handle both crash and hang scenarios:
+
+```csharp
+builder.AddCrashDumpProvider(ignoreIfNotSupported: true);
+builder.AddHangDumpProvider();
+```
+
+Then enable both at run time:
+
+```bash
+dotnet run -- --crashdump --crashdump-type Heap --hangdump --hangdump-timeout 10m
+```
+
+## CI example
+
+```yaml
+# azure-pipelines.yml
+steps:
+  - script: |
+      dotnet run --project MyTests -- \
+        --crashdump --crashdump-type Heap \
+        --hangdump --hangdump-timeout 10m
+    displayName: Run tests with dump capture
+
+  - task: PublishBuildArtifacts@1
+    inputs:
+      pathToPublish: "$(System.DefaultWorkingDirectory)"
+      artifactName: dumps
+      publishLocation: Container
+    condition: failed()
+    displayName: Upload dumps on failure
+```

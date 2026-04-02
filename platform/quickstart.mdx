@@ -1,0 +1,242 @@
+---
+title: "Getting started with Microsoft.Testing.Platform"
+description: "Create a test project that uses Microsoft.Testing.Platform directly, register a test framework, run tests with dotnet run, and explore the built-in command-line options."
+---
+
+This guide shows how to wire up `Microsoft.Testing.Platform` directly — without going through a high-level SDK like `MSTest.Sdk`. This is the path to take when you are authoring a custom test framework or when you need full control over the platform bootstrap.
+
+## Prerequisites
+
+- .NET 8 SDK or later (`dotnet --version`)
+- Familiarity with C# and `dotnet` CLI
+
+## Create the project
+
+<Steps>
+  <Step title="Create a new executable project">
+    ```bash
+    dotnet new console -n MyTests
+    cd MyTests
+    ```
+  </Step>
+
+  <Step title="Add the required packages">
+    ```bash
+    dotnet add package Microsoft.Testing.Platform
+    dotnet add package Microsoft.Testing.Platform.MSBuild
+    ```
+
+    `Microsoft.Testing.Platform` supplies the runtime. `Microsoft.Testing.Platform.MSBuild` injects the entry-point code and enables `dotnet test` compatibility.
+  </Step>
+
+  <Step title="Configure the project file">
+    Open `MyTests.csproj` and set these properties:
+
+    ```xml
+    <Project Sdk="Microsoft.NET.Sdk">
+      <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net9.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <!-- Mark this as a testing platform application so MSBuild tasks activate -->
+        <IsTestingPlatformApplication>true</IsTestingPlatformApplication>
+        <!-- Suppress the auto-generated Program.cs; we write our own -->
+        <GenerateProgramFile>false</GenerateProgramFile>
+      </PropertyGroup>
+    </Project>
+    ```
+
+    <Note>
+    `IsTestingPlatformApplication=true` activates the MSBuild targets from `Microsoft.Testing.Platform.MSBuild` that generate the platform entry point and copy `testconfig.json` to the output directory.
+    </Note>
+  </Step>
+
+  <Step title="Write the entry point">
+    Replace the contents of `Program.cs`:
+
+    ```csharp
+    using Microsoft.Testing.Platform.Builder;
+    using Microsoft.Testing.Platform.Capabilities.TestFramework;
+    using Microsoft.Testing.Platform.Extensions.TestFramework;
+
+    // Create the builder, passing the command-line arguments.
+    ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args);
+
+    // Register your test framework.
+    // capabilitiesFactory   – describe what the framework supports
+    // frameworkFactory      – create the ITestFramework instance
+    builder.RegisterTestFramework(
+        capabilitiesFactory: _ => new TestFrameworkCapabilities(),
+        frameworkFactory: (capabilities, services) => new MyTestFramework(services));
+
+    // Build and run.
+    using ITestApplication app = await builder.BuildAsync();
+    return await app.RunAsync();
+    ```
+
+    `TestApplication.CreateBuilderAsync` parses the command-line arguments, sets up the logging state, and returns an `ITestApplicationBuilder` that you configure before calling `BuildAsync()`.
+  </Step>
+
+  <Step title="Implement the test framework stub">
+    Add `MyTestFramework.cs` with a minimal `ITestFramework` implementation:
+
+    ```csharp
+    using Microsoft.Testing.Platform.Capabilities.TestFramework;
+    using Microsoft.Testing.Platform.Extensions.Messages;
+    using Microsoft.Testing.Platform.Extensions.TestFramework;
+    using Microsoft.Testing.Platform.Messages;
+
+    internal sealed class MyTestFramework : ITestFramework, IDataProducer
+    {
+        private readonly IServiceProvider _services;
+
+        public MyTestFramework(IServiceProvider services) => _services = services;
+
+        public string Uid => nameof(MyTestFramework);
+        public string Version => "1.0.0";
+        public string DisplayName => "My Test Framework";
+        public string Description => "Minimal MTP test framework example";
+
+        public Type[] DataTypesProduced => [typeof(TestNodeUpdateMessage)];
+
+        public Task<bool> IsEnabledAsync() => Task.FromResult(true);
+
+        public Task<CreateTestSessionResult> CreateTestSessionAsync(CreateTestSessionContext context)
+            => Task.FromResult(new CreateTestSessionResult { IsSuccess = true });
+
+        public Task<CloseTestSessionResult> CloseTestSessionAsync(CloseTestSessionContext context)
+            => Task.FromResult(new CloseTestSessionResult { IsSuccess = true });
+
+        public async Task ExecuteRequestAsync(ExecuteRequestContext context)
+        {
+            // Publish a single passing test node.
+            await context.MessageBus.PublishAsync(this, new TestNodeUpdateMessage(
+                context.Request.Session.SessionUid,
+                new TestNode
+                {
+                    Uid = new TestNodeUid("MyTest.SampleTest"),
+                    DisplayName = "SampleTest",
+                    Properties = new PropertyBag(PassedTestNodeStateProperty.CachedInstance),
+                }));
+
+            context.Complete();
+        }
+    }
+    ```
+  </Step>
+</Steps>
+
+## Run the tests
+
+<Tabs>
+  <Tab title="dotnet run">
+    ```bash
+    dotnet run
+    ```
+
+    The test executable starts, discovers and runs the tests, then exits with an exit code of `0` (all passed) or non-zero (failures or errors).
+  </Tab>
+  <Tab title="dotnet test">
+    `dotnet test` works when `Microsoft.Testing.Platform.MSBuild` is referenced and `IsTestingPlatformApplication` is `true`. The MSBuild targets bridge between `dotnet test`'s VSTest pipeline and the MTP executable.
+
+    ```bash
+    dotnet test
+    ```
+
+    <Note>
+    On .NET 10 SDK and later, `dotnet test` has native MTP support and the VSTest bridge is not required.
+    </Note>
+  </Tab>
+  <Tab title="Direct binary">
+    After building (`dotnet build`), invoke the output binary directly:
+
+    ```bash
+    ./bin/Debug/net9.0/MyTests
+    ```
+
+    This is the fastest path in CI — no MSBuild overhead, just the executable.
+  </Tab>
+</Tabs>
+
+## Built-in command-line options
+
+Every MTP-based test executable accepts the following options. Pass `--help` to see the full list at runtime.
+
+| Option | Description |
+|---|---|
+| `--help`, `-?` | Display help and exit |
+| `--info` | Show platform and extension version information |
+| `--list-tests` | Discover and list all available tests without running them |
+| `--filter-uid <uid>...` | Run only the tests whose UID matches one of the given values (repeatable) |
+| `--results-directory <path>` | Override the directory where test result files are written (default: `TestResults/`) |
+| `--timeout <value>` | Abort the run after the given duration. Accepts a number followed by `h`, `m`, or `s` (e.g., `30s`, `5m`, `1h`) |
+| `--minimum-expected-tests <n>` | Fail the run if fewer than `n` tests are executed |
+| `--ignore-exit-code <codes>` | Treat the specified exit codes as success |
+| `--diagnostic` | Enable diagnostic file logging |
+| `--diagnostic-verbosity <level>` | Set log verbosity: `Trace`, `Debug`, `Information`, `Warning`, `Error`, `Critical` |
+| `--diagnostic-output-directory <path>` | Write diagnostic logs to this directory |
+| `--config-file <path>` | Load a specific `.testconfig.json` file instead of the default one |
+| `--debug` | Wait for a debugger to attach before running |
+
+### Examples
+
+```bash
+# List all tests
+dotnet run -- --list-tests
+
+# Run a specific test by UID
+dotnet run -- --filter-uid "MyTest.SampleTest"
+
+# Run with a 2-minute timeout, writing results to /tmp/results
+dotnet run -- --timeout 2m --results-directory /tmp/results
+
+# Enable diagnostic logging at Debug level
+dotnet run -- --diagnostic --diagnostic-verbosity Debug
+```
+
+<Tip>
+Arguments after `--` are passed to the test executable, not to `dotnet run` itself.
+</Tip>
+
+## Builder API reference
+
+The `ITestApplicationBuilder` interface exposes the following managers before `BuildAsync` is called:
+
+```csharp
+public interface ITestApplicationBuilder
+{
+    // Register extensions that interact with the test host lifecycle.
+    ITestHostManager TestHost { get; }
+
+    // Register extensions that control external host processes.
+    ITestHostControllersManager TestHostControllers { get; }
+
+    // Register custom command-line options.
+    ICommandLineManager CommandLine { get; }
+
+    // Register custom configuration sources (experimental).
+    IConfigurationManager Configuration { get; }
+
+    // Register custom log providers (experimental).
+    ILoggingManager Logging { get; }
+
+    // Register the test framework. Must be called exactly once.
+    ITestApplicationBuilder RegisterTestFramework(
+        Func<IServiceProvider, ITestFrameworkCapabilities> capabilitiesFactory,
+        Func<ITestFrameworkCapabilities, IServiceProvider, ITestFramework> frameworkFactory);
+
+    // Finalize configuration and build the ITestApplication.
+    Task<ITestApplication> BuildAsync();
+}
+```
+
+`TestApplicationOptions` can be passed to `CreateBuilderAsync` to control startup behavior:
+
+```csharp
+var options = new TestApplicationOptions
+{
+    EnableTelemetry = false, // opt out of telemetry collection
+};
+
+ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args, options);
+```

@@ -1,0 +1,125 @@
+{
+  "projectType": "framework",
+  "projectName": "MSTest & Microsoft.Testing.Platform",
+  "projectDescription": "MSTest is Microsoft's open-source, cross-platform .NET test framework with a lightweight test runner (Microsoft.Testing.Platform) as an alternative to VSTest.",
+  "theme": "palm",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "MSTest",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "mstest/introduction",
+              "mstest/quickstart",
+              "mstest/installation"
+            ]
+          },
+          {
+            "group": "Writing Tests",
+            "pages": [
+              "mstest/writing-tests/test-classes-and-methods",
+              "mstest/writing-tests/assertions",
+              "mstest/writing-tests/data-driven-tests",
+              "mstest/writing-tests/lifecycle-hooks"
+            ]
+          },
+          {
+            "group": "Configuration & Runners",
+            "pages": [
+              "mstest/configuration/runsettings",
+              "mstest/configuration/mstest-sdk",
+              "mstest/configuration/parallel-execution"
+            ]
+          },
+          {
+            "group": "Analyzers",
+            "pages": [
+              "mstest/analyzers/overview",
+              "mstest/analyzers/rules"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Testing Platform",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "platform/introduction",
+              "platform/vs-vstest"
+            ]
+          },
+          {
+            "group": "Getting Started",
+            "pages": [
+              "platform/quickstart",
+              "platform/configuration"
+            ]
+          },
+          {
+            "group": "Extensions",
+            "pages": [
+              "platform/extensions/overview",
+              "platform/extensions/trx-report",
+              "platform/extensions/retry",
+              "platform/extensions/crash-hang-dump",
+              "platform/extensions/opentelemetry"
+            ]
+          },
+          {
+            "group": "Building Extensions",
+            "pages": [
+              "platform/building-extensions/test-framework-adapter",
+              "platform/building-extensions/command-line",
+              "platform/building-extensions/data-consumers"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Rich attribute-based test authoring with [TestClass], [TestMethod], [DataRow], [DynamicData]",
+    "Lifecycle hooks at assembly, class, and method levels (Initialize/Cleanup)",
+    "In-assembly parallel execution with fine-grained control",
+    "Data-driven tests via DataRow, DynamicData, and custom ITestDataSource",
+    "Retry and conditional execution attributes",
+    "MSTest.Sdk MSBuild project SDK for simplified project structure",
+    "Roslyn analyzers and code fixes for test correctness",
+    "Microsoft.Testing.Platform — lightweight VSTest alternative embedded in test executables",
+    "TRX report generation, OpenTelemetry integration, crash/hang dump extensions",
+    "Cross-platform support: .NET, .NET Core, .NET Framework, UWP, WinUI"
+  ],
+  "publicApiSurface": [
+    "[TestClass] attribute",
+    "[TestMethod] / [DataTestMethod] attributes",
+    "[DataRow] attribute",
+    "[DynamicData] attribute",
+    "[AssemblyInitialize] / [AssemblyCleanup] attributes",
+    "[ClassInitialize] / [ClassCleanup] attributes",
+    "[TestInitialize] / [TestCleanup] attributes",
+    "[Ignore] / [TestCategory] / [Priority] attributes",
+    "[Timeout] / [Retry] attributes",
+    "[Parallelize] / [DoNotParallelize] attributes",
+    "Assert class (AreEqual, IsTrue, IsNull, ThrowsException, etc.)",
+    "CollectionAssert class",
+    "StringAssert class",
+    "ITestApplicationBuilder / ITestApplication (Microsoft.Testing.Platform)",
+    "TestApplication.CreateBuilderAsync()",
+    "ITestApplicationBuilder.RegisterTestFramework()",
+    "ITestApplicationBuilder.TestHost / TestHostControllers",
+    "IExtension interface",
+    "IDataConsumer interface",
+    "RetryExtensions.AddRetry()",
+    "TrxReportExtensions.AddTrxReport()",
+    "HangDumpExtensions.AddHangDump()",
+    "CrashDumpExtensions.AddCrashDump()",
+    "OpenTelemetryProviderExtensions.AddOpenTelemetry()"
+  ]
+}

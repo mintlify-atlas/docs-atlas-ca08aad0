@@ -1,0 +1,128 @@
+---
+title: "MSTest analyzers overview"
+description: "MSTest.Analyzers is a Roslyn analyzer package that catches common test authoring mistakes at compile time, from invalid test class structure to incorrect assertion usage."
+---
+
+`MSTest.Analyzers` is a set of Roslyn (C#/VB.NET) diagnostic analyzers that report MSTest-specific mistakes during compilation. They surface problems that would otherwise only appear at runtime — such as a `[TestMethod]` on a `static` method, an assertion whose arguments are in the wrong order, or a `[ClassInitialize]` method with an invalid signature.
+
+## Automatic inclusion
+
+The analyzers are bundled into the `MSTest` meta-package and into `MSTest.TestAdapter`. If your project references either, the analyzers are already active. No separate installation is needed.
+
+<Tabs>
+  <Tab title="MSTest meta-package (recommended)">
+    ```xml
+    <PackageReference Include="MSTest" Version="3.8.3" />
+    ```
+  </Tab>
+  <Tab title="MSTest.Sdk (project SDK)">
+    ```xml
+    <Project Sdk="MSTest.Sdk/3.8.3">
+    ```
+    Analyzers are included automatically — no additional reference needed.
+  </Tab>
+  <Tab title="Individual packages">
+    ```xml
+    <PackageReference Include="MSTest.TestFramework" Version="3.8.3" />
+    <PackageReference Include="MSTest.TestAdapter" Version="3.8.3" />
+    ```
+    The adapter package carries the analyzers as a transitive dependency.
+  </Tab>
+</Tabs>
+
+## Rule categories
+
+<AccordionGroup>
+  <Accordion title="Test class structure">
+    Rules that enforce valid test class declarations. These catch issues like a `[TestClass]` that is not `public`, a static class containing test lifecycle methods, or a test class with no test methods.
+
+    Key rules: `MSTEST0002`, `MSTEST0004`, `MSTEST0016`, `MSTEST0029`, `MSTEST0030`
+  </Accordion>
+  <Accordion title="Test method validity">
+    Rules that verify test methods have the correct signature — public, non-static, returning `void`, `Task`, or `ValueTask`, and with valid parameter declarations.
+
+    Key rules: `MSTEST0003`, `MSTEST0007`, `MSTEST0062`
+  </Accordion>
+  <Accordion title="Lifecycle methods">
+    Rules that validate `[AssemblyInitialize]`, `[AssemblyCleanup]`, `[ClassInitialize]`, `[ClassCleanup]`, `[TestInitialize]`, and `[TestCleanup]` method signatures.
+
+    Key rules: `MSTEST0008`, `MSTEST0009`, `MSTEST0010`, `MSTEST0011`, `MSTEST0012`, `MSTEST0013`
+  </Accordion>
+  <Accordion title="Assertion correctness">
+    Rules that detect common mistakes in assertion calls: wrong argument order, negated boolean assertions, always-true conditions, and use of `Assert.AreSame` with value types.
+
+    Key rules: `MSTEST0017`, `MSTEST0023`, `MSTEST0025`, `MSTEST0032`, `MSTEST0037`, `MSTEST0038`
+  </Accordion>
+  <Accordion title="Data-driven tests">
+    Rules that validate `[DataRow]` values against the test method parameters, detect duplicate data rows, and check that dynamic data sources are correctly configured.
+
+    Key rules: `MSTEST0014`, `MSTEST0018`, `MSTEST0042`, `MSTEST0052`
+  </Accordion>
+  <Accordion title="Parallelism">
+    Rules that encourage enabling parallel execution and flag contradictory parallelization attributes.
+
+    Key rules: `MSTEST0001`, `MSTEST0059`
+  </Accordion>
+  <Accordion title="TestContext usage">
+    Rules that detect misuse of `TestContext`, such as storing it in a static field or using the wrong property accessor.
+
+    Key rules: `MSTEST0005`, `MSTEST0024`, `MSTEST0048`, `MSTEST0049`, `MSTEST0054`
+  </Accordion>
+  <Accordion title="Design and style">
+    Optional/disabled-by-default rules that suggest preferred patterns, such as using `Assert.Fail` instead of always-false conditions, preferring `[TestInitialize]` over constructors (or vice versa), and avoiding shadowing.
+
+    Key rules: `MSTEST0019`, `MSTEST0020`, `MSTEST0021`, `MSTEST0022`, `MSTEST0036`, `MSTEST0044`
+  </Accordion>
+</AccordionGroup>
+
+## Severity levels
+
+| Severity | Build effect | Typical use |
+|----------|-------------|-------------|
+| `Error` | Build fails | Definitively incorrect code (e.g., `MSTEST0050` — invalid global test fixture) |
+| `Warning` | Build succeeds with warning | Strong best-practice violations or likely bugs |
+| `Info` | Informational suggestion | Suggestions that may not apply to every project |
+| `Disabled` | Not reported by default | Opt-in style preferences; enable in `.editorconfig` |
+
+## Example: incorrect argument order
+
+A common mistake is reversing `expected` and `actual` in `Assert.AreEqual`:
+
+```csharp
+// Warning: MSTEST0017 — arguments appear to be in the wrong order
+Assert.AreEqual(actualValue, 42);
+//              ^^^^^^^^^^^  expected value should come first
+```
+
+Fix by placing the expected value first:
+
+```csharp
+Assert.AreEqual(42, actualValue);
+```
+
+## Configuring rules in .editorconfig
+
+You can change severity or disable specific rules per project or folder using `.editorconfig`:
+
+```ini
+[*.cs]
+# Downgrade MSTEST0001 to silent
+dotnet_diagnostic.MSTEST0001.severity = none
+
+# Enable the disabled-by-default MSTEST0019 rule as a warning
+dotnet_diagnostic.MSTEST0019.severity = warning
+
+# Treat MSTEST0003 as an error
+dotnet_diagnostic.MSTEST0003.severity = error
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Analyzer rules reference" icon="list" href="/mstest/analyzers/rules">
+    Complete list of all analyzer rules grouped by category with descriptions and severity.
+  </Card>
+  <Card title="Parallel execution" icon="bolt" href="/mstest/configuration/parallel-execution">
+    Learn how to enable in-assembly parallel execution — the subject of the MSTEST0001 suggestion.
+  </Card>
+</CardGroup>

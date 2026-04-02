@@ -1,0 +1,188 @@
+---
+title: "Quickstart"
+description: "Create a .NET test project, add MSTest packages, write your first test, and run it with dotnet test."
+---
+
+This guide walks you through creating a new MSTest project from scratch, writing a test class, and executing the tests.
+
+<Steps>
+
+<Step title="Create a test project">
+
+Use the `dotnet new` command to scaffold a new MSTest project. The `mstest` template creates a `.csproj` that references the `MSTest` meta-package and configures the project as a test application.
+
+<CodeGroup>
+
+```bash dotnet CLI
+dotnet new mstest -n MyFirstTests
+cd MyFirstTests
+```
+
+```bash dotnet CLI (specify framework)
+dotnet new mstest -n MyFirstTests -f net8.0
+cd MyFirstTests
+```
+
+</CodeGroup>
+
+This generates the following project file:
+
+```xml MyFirstTests.csproj
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MSTest" Version="3.*" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
+  </ItemGroup>
+
+</Project>
+```
+
+<Tip>
+If you want the most minimal project file, use MSTest.Sdk instead. See [Installation](/mstest/installation) for details.
+</Tip>
+
+</Step>
+
+<Step title="Add packages (if starting from an existing project)">
+
+If you are adding MSTest to an existing project rather than using `dotnet new mstest`, add the packages with the .NET CLI or by editing the `.csproj` directly.
+
+<CodeGroup>
+
+```bash dotnet CLI
+dotnet add package MSTest
+dotnet add package Microsoft.NET.Test.Sdk
+```
+
+```xml .csproj PackageReference
+<ItemGroup>
+  <PackageReference Include="MSTest" Version="3.*" />
+  <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
+</ItemGroup>
+```
+
+</CodeGroup>
+
+The `MSTest` meta-package includes `MSTest.TestFramework`, `MSTest.TestAdapter`, and `MSTest.Analyzers`.
+
+</Step>
+
+<Step title="Write your first test">
+
+Open (or create) a `.cs` file in the project. A minimal test file requires three things:
+
+1. A class marked with `[TestClass]`
+2. A method marked with `[TestMethod]`
+3. An assertion from the `Assert` class
+
+```csharp UnitTest1.cs
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace MyFirstTests;
+
+[TestClass]
+public class CalculatorTests
+{
+    [TestMethod]
+    public void Add_TwoPositiveNumbers_ReturnsCorrectSum()
+    {
+        // Arrange
+        int a = 3;
+        int b = 4;
+
+        // Act
+        int result = a + b;
+
+        // Assert
+        Assert.AreEqual(7, result);
+    }
+
+    [TestMethod]
+    public void Divide_ByZero_ThrowsDivideByZeroException()
+    {
+        Assert.Throws<DivideByZeroException>(() =>
+        {
+            int x = 10 / 0;
+        });
+    }
+
+    [TestMethod]
+    [DataRow(1, 1, 2)]
+    [DataRow(2, 3, 5)]
+    [DataRow(-1, 1, 0)]
+    public void Add_DataDriven_ReturnsExpectedSum(int a, int b, int expected)
+    {
+        Assert.AreEqual(expected, a + b);
+    }
+}
+```
+
+**Key attributes:**
+
+- `[TestClass]` — marks a class as containing test methods. The class must be `public`, non-static, and non-generic.
+- `[TestMethod]` — marks a method as a test. The method must be `public`, non-static, non-generic, and return `void`, `Task`, or `ValueTask`.
+- `[DataRow(...)]` — supplies inline parameter values for data-driven tests. Multiple `[DataRow]` attributes generate one test case each.
+
+</Step>
+
+<Step title="Run the tests">
+
+Run all tests in the project with `dotnet test`:
+
+<CodeGroup>
+
+```bash Run all tests
+dotnet test
+```
+
+```bash Run with verbose output
+dotnet test --logger "console;verbosity=normal"
+```
+
+```bash Run a specific test by name
+dotnet test --filter "FullyQualifiedName~Add_TwoPositiveNumbers"
+```
+
+</CodeGroup>
+
+Expected output:
+
+```
+Build started...
+Build succeeded.
+
+A total of 1 test files matched the specified pattern.
+
+Starting test execution, please wait...
+A total of 5 tests ran.
+
+Passed!  - Failed:     0, Passed:     5, Skipped:     0, Total:     5, Duration: 42 ms - MyFirstTests.dll (net8.0)
+```
+
+<Note>
+`dotnet test` uses VSTest as the execution host by default. To use the faster Microsoft.Testing.Platform runner, set `<EnableMSTestRunner>true</EnableMSTestRunner>` and `<OutputType>Exe</OutputType>` in your project file, or switch to `MSTest.Sdk`.
+</Note>
+
+</Step>
+
+</Steps>
+
+## What to read next
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="package" href="/mstest/installation">
+    Explore all installation methods including MSTest.Sdk and individual package references.
+  </Card>
+  <Card title="Writing tests" icon="pen-line" href="/mstest/writing-tests/test-classes-and-methods">
+    Learn about test lifecycle hooks, assertions, and data-driven testing in depth.
+  </Card>
+</CardGroup>

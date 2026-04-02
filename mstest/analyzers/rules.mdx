@@ -1,0 +1,685 @@
+---
+title: "Analyzer rules reference"
+description: "Complete reference for all MSTest.Analyzers rules, grouped by category with rule IDs, severities, and descriptions."
+---
+
+All analyzer rules shipped in MSTest.Analyzers, organized by category. Severities shown reflect the current defaults as of MSTest 4.1.0. You can override any severity in `.editorconfig`.
+
+<Info>
+  Rules marked **Disabled** are off by default. Enable them in `.editorconfig` with `dotnet_diagnostic.MSTestXXXX.severity = warning` (or your preferred severity).
+</Info>
+
+## Parallelism
+
+<AccordionGroup>
+  <Accordion title="MSTEST0001 — UseParallelizeAttribute">
+    | | |
+    |---|---|
+    | **Category** | Performance |
+    | **Default severity** | Info |
+    | **Since** | 3.2.0 |
+
+    The test assembly does not have a `[Parallelize]` attribute and does not have a `[DoNotParallelize]` attribute. Adding `[assembly: Parallelize]` enables in-assembly parallel test execution, which can significantly reduce total test run time.
+
+    ```csharp
+    // Reported: no parallelization attribute on the assembly
+    // Fix:
+    [assembly: Parallelize(Workers = 0, Scope = ExecutionScope.ClassLevel)]
+    ```
+  </Accordion>
+  <Accordion title="MSTEST0059 — DoNotUseParallelizeAndDoNotParallelizeTogether">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 4.1.0 |
+
+    Both `[Parallelize]` and `[DoNotParallelize]` are applied at the assembly level at the same time, which is contradictory.
+
+    ```csharp
+    // Warning: both attributes present on the assembly
+    [assembly: Parallelize(Workers = 4)]
+    [assembly: DoNotParallelize]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Test class structure
+
+<AccordionGroup>
+  <Accordion title="MSTEST0002 — TestClassShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.2.0 |
+
+    A class decorated with `[TestClass]` is not publicly accessible (or not internal when internal test discovery is enabled), or is a `static` class that contains test lifecycle methods. MSTest cannot instantiate or discover such a class.
+
+    ```csharp
+    // Warning: private test class
+    [TestClass]
+    private class MyTests { }
+
+    // Warning: static class with lifecycle methods
+    [TestClass]
+    public static class MyTests
+    {
+        [TestInitialize]
+        public void Setup() { }
+    }
+    ```
+  </Accordion>
+  <Accordion title="MSTEST0004 — PublicTypeShouldBeTestClass">
+    | | |
+    |---|---|
+    | **Category** | Design |
+    | **Default severity** | Disabled |
+    | **Since** | 3.2.0 |
+
+    A public type in a test assembly is not decorated with `[TestClass]`. Enable this rule to enforce that all public types in a test project are test classes.
+  </Accordion>
+  <Accordion title="MSTEST0016 — TestClassShouldHaveTestMethod">
+    | | |
+    |---|---|
+    | **Category** | Design |
+    | **Default severity** | Info |
+    | **Since** | 3.3.0 |
+
+    A `[TestClass]` has no methods decorated with `[TestMethod]` or a subclass of `TestMethodAttribute`. The class will appear in discovery but never produce test results.
+  </Accordion>
+  <Accordion title="MSTEST0029 — PublicMethodShouldBeTestMethod">
+    | | |
+    |---|---|
+    | **Category** | Design |
+    | **Default severity** | Disabled |
+    | **Since** | 3.5.0 |
+
+    A public method in a `[TestClass]` is not marked with `[TestMethod]`. Enable this rule if you want to enforce that every public method on a test class is a test.
+  </Accordion>
+  <Accordion title="MSTEST0030 — TypeContainingTestMethodShouldBeATestClass">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.5.0 |
+
+    A method decorated with `[TestMethod]` is on a class that is not decorated with `[TestClass]`. MSTest will not discover or run the test.
+
+    ```csharp
+    // Warning: [TestMethod] on a class without [TestClass]
+    public class MissingTestClassAttribute
+    {
+        [TestMethod]
+        public void MyTest() { }
+    }
+    ```
+  </Accordion>
+  <Accordion title="MSTEST0041 — UseConditionBaseWithTestClass">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.8.0 |
+
+    A condition attribute (implementing `ITestDataSource` or similar contract) is applied to a class that is not a `[TestClass]`.
+  </Accordion>
+  <Accordion title="MSTEST0063 — TestClassConstructorShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 4.1.0 |
+
+    A `[TestClass]` constructor has parameters that MSTest cannot inject. Test class constructors must be parameterless or accept only `TestContext`.
+  </Accordion>
+</AccordionGroup>
+
+## Test method validity
+
+<AccordionGroup>
+  <Accordion title="MSTEST0003 — TestMethodShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.2.0 |
+
+    A method decorated with `[TestMethod]` has an invalid signature. Valid test methods must be:
+    - Non-static
+    - Non-abstract
+    - Returning `void`, `Task`, or `ValueTask`
+    - Not `async void`
+    - Public (or internal when internal discovery is enabled)
+
+    ```csharp
+    // Warning: async void test method
+    [TestMethod]
+    public async void BadTest() { await Task.Delay(1); }
+
+    // Correct:
+    [TestMethod]
+    public async Task GoodTest() { await Task.Delay(1); }
+    ```
+  </Accordion>
+  <Accordion title="MSTEST0007 — UseAttributeOnTestMethod">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.3.0 |
+
+    An MSTest attribute designed for test methods (such as `[Timeout]`, `[DataRow]`, `[Owner]`) is applied to a method that is not decorated with `[TestMethod]`.
+  </Accordion>
+  <Accordion title="MSTEST0015 — TestMethodShouldNotBeIgnored">
+    | | |
+    |---|---|
+    | **Category** | Design |
+    | **Default severity** | Disabled |
+    | **Since** | 3.3.0 (info); 3.8.0 (disabled) |
+
+    A test method is decorated with `[Ignore]`. Enable this rule to treat ignored tests as a code smell worth investigating.
+  </Accordion>
+  <Accordion title="MSTEST0036 — DoNotUseShadowing">
+    | | |
+    |---|---|
+    | **Category** | Design |
+    | **Default severity** | Warning |
+    | **Since** | 3.6.0 |
+
+    A test method in a derived class shadows (using `new`) a test method with the same name in a base class. The shadowed method may not be discovered correctly.
+  </Accordion>
+  <Accordion title="MSTEST0044 — PreferTestMethodOverDataTestMethod">
+    | | |
+    |---|---|
+    | **Category** | Design |
+    | **Default severity** | Warning |
+    | **Since** | 3.10.0 |
+
+    A method is decorated with `[DataTestMethod]` but does not have any data source attributes. `[TestMethod]` should be used instead.
+  </Accordion>
+  <Accordion title="MSTEST0056 — TestMethodAttributeShouldSetDisplayNameCorrectly">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 4.0.0 |
+
+    A custom `TestMethodAttribute` subclass sets `DisplayName` in a way that conflicts with how MSTest resolves display names for data-driven tests.
+  </Accordion>
+  <Accordion title="MSTEST0057 — TestMethodAttributeShouldPropagateSourceInformation">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 4.0.0 |
+
+    A custom `TestMethodAttribute` subclass overrides `Execute` but does not propagate source location information from the test method.
+  </Accordion>
+  <Accordion title="MSTEST0060 — DuplicateTestMethodAttribute">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 4.1.0 |
+
+    A test method has more than one `[TestMethod]`-derived attribute applied.
+  </Accordion>
+  <Accordion title="MSTEST0062 — AvoidOutRefTestMethodParameters">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 4.1.0 |
+
+    A test method has `out` or `ref` parameters. MSTest cannot supply values for these parameters.
+
+    ```csharp
+    // Warning: out parameter on a test method
+    [TestMethod]
+    public void Test(out int result) { result = 1; }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Lifecycle methods
+
+<AccordionGroup>
+  <Accordion title="MSTEST0008 — TestInitializeShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.3.0 |
+
+    A method decorated with `[TestInitialize]` has an invalid signature. It must be a non-static, non-abstract, `public`, and return `void` or `Task`.
+  </Accordion>
+  <Accordion title="MSTEST0009 — TestCleanupShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.3.0 |
+
+    A `[TestCleanup]` method has an invalid signature. Same constraints as `[TestInitialize]`.
+  </Accordion>
+  <Accordion title="MSTEST0010 — ClassInitializeShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.3.0 |
+
+    A `[ClassInitialize]` method has an invalid signature. It must be `public static` and accept a `TestContext` parameter, returning `void` or `Task`.
+
+    ```csharp
+    // Warning: missing static modifier
+    [ClassInitialize]
+    public void Setup(TestContext ctx) { }
+
+    // Correct:
+    [ClassInitialize]
+    public static void Setup(TestContext ctx) { }
+    ```
+  </Accordion>
+  <Accordion title="MSTEST0011 — ClassCleanupShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.3.0 |
+
+    A `[ClassCleanup]` method has an invalid signature. It must be `public static`, parameterless, returning `void` or `Task`.
+  </Accordion>
+  <Accordion title="MSTEST0012 — AssemblyInitializeShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.3.0 |
+
+    A `[AssemblyInitialize]` method has an invalid signature. It must be `public static` and accept a `TestContext` parameter, returning `void` or `Task`.
+  </Accordion>
+  <Accordion title="MSTEST0013 — AssemblyCleanupShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.3.0 |
+
+    A `[AssemblyCleanup]` method has an invalid signature. It must be `public static`, parameterless, returning `void` or `Task`.
+  </Accordion>
+  <Accordion title="MSTEST0050 — GlobalTestFixtureShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Error |
+    | **Since** | 3.10.0 |
+
+    A global test fixture (a class used as a shared fixture across test classes) is not correctly configured. This is a build error because invalid fixtures silently skip execution.
+  </Accordion>
+</AccordionGroup>
+
+## TestContext usage
+
+<AccordionGroup>
+  <Accordion title="MSTEST0005 — TestContextShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.2.0 |
+
+    A `TestContext` property in a `[TestClass]` does not have the correct type or accessibility for MSTest to inject it.
+  </Accordion>
+  <Accordion title="MSTEST0024 — DoNotStoreStaticTestContext">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.4.0 |
+
+    A `TestContext` instance is stored in a `static` field or property. Each test invocation receives its own `TestContext`; storing it statically leads to data races in parallel runs.
+
+    ```csharp
+    [TestClass]
+    public class MyTests
+    {
+        // Warning: static TestContext
+        public static TestContext StaticCtx { get; set; }
+
+        // Correct: instance property
+        public TestContext TestContext { get; set; }
+    }
+    ```
+  </Accordion>
+  <Accordion title="MSTEST0048 — TestContextPropertyUsage">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.10.0 |
+
+    A `TestContext` property is accessed incorrectly (e.g., using a property that is not available in the current lifecycle phase).
+  </Accordion>
+  <Accordion title="MSTEST0049 — FlowTestContextCancellationToken">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Info |
+    | **Since** | 3.10.0 |
+
+    An async test method does not flow `TestContext.CancellationToken` to async operations. Flowing the token enables cooperative cancellation when a test timeout fires.
+  </Accordion>
+  <Accordion title="MSTEST0054 — UseCancellationTokenProperty">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Info |
+    | **Since** | 3.11.0 |
+
+    A test method uses `CancellationToken.None` or creates a new `CancellationToken` instead of using `TestContext.CancellationToken`.
+  </Accordion>
+</AccordionGroup>
+
+## Assertion correctness
+
+<AccordionGroup>
+  <Accordion title="MSTEST0017 — AssertionArgsShouldBePassedInCorrectOrder">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.4.0 |
+
+    The `expected` and `actual` arguments to an assertion call appear to be reversed based on how their names or values are used. Reversed arguments produce misleading failure messages.
+
+    ```csharp
+    // Warning: actual value passed as 'expected'
+    Assert.AreEqual(result, 42);
+
+    // Correct: expected value first
+    Assert.AreEqual(42, result);
+    ```
+  </Accordion>
+  <Accordion title="MSTEST0023 — DoNotNegateBooleanAssertion">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Info |
+    | **Since** | 3.4.0 |
+
+    `Assert.IsTrue(!condition)` or `Assert.IsFalse(!condition)` is used. Use the opposite assertion method directly for a clearer failure message.
+
+    ```csharp
+    // Info: negated boolean
+    Assert.IsTrue(!string.IsNullOrEmpty(value));
+
+    // Preferred:
+    Assert.IsFalse(string.IsNullOrEmpty(value));
+    ```
+  </Accordion>
+  <Accordion title="MSTEST0025 — PreferAssertFailOverAlwaysFalseConditions">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.4.0 |
+
+    `Assert.IsTrue(false)` or `Assert.IsFalse(true)` is used. These should be replaced with `Assert.Fail("reason")` to communicate intent.
+  </Accordion>
+  <Accordion title="MSTEST0026 — AssertionArgsShouldAvoidConditionalAccess">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Disabled |
+    | **Since** | 3.5.0 (info); 3.8.0 (disabled) |
+
+    An assertion argument uses `?.` (conditional member access). If the value is `null`, the assertion receives `null` instead of throwing a `NullReferenceException`, which may hide bugs.
+  </Accordion>
+  <Accordion title="MSTEST0032 — ReviewAlwaysTrueAssertCondition">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.5.0 |
+
+    An assertion condition is always `true` (the assertion will never fail). This likely indicates a logic error in the test.
+  </Accordion>
+  <Accordion title="MSTEST0037 — UseProperAssertMethods">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Info |
+    | **Since** | 3.7.0 |
+
+    A general assertion is used where a more specific assertion would produce a clearer failure message. For example, `Assert.IsTrue(a == b)` should be `Assert.AreEqual(b, a)`.
+  </Accordion>
+  <Accordion title="MSTEST0038 — AvoidAssertAreSameWithValueTypes">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.8.0 |
+
+    `Assert.AreSame` is called with value-type arguments. `AreSame` checks reference equality; value types are boxed before comparison and will never be the same reference.
+
+    ```csharp
+    // Warning: value types compared by reference
+    Assert.AreSame(42, myInt);
+
+    // Correct: use AreEqual for value types
+    Assert.AreEqual(42, myInt);
+    ```
+  </Accordion>
+  <Accordion title="MSTEST0040 — AvoidUsingAssertsInAsyncVoidContext">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.8.0 |
+
+    An assertion is called inside an `async void` method. Exceptions thrown from `async void` cannot be caught by the test runner, causing the test to hang or the process to crash rather than fail gracefully.
+  </Accordion>
+  <Accordion title="MSTEST0046 — StringAssertToAssert">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Info |
+    | **Since** | 3.10.0 |
+
+    A `StringAssert` method is used where an equivalent `Assert` method exists and would produce a more consistent failure message.
+  </Accordion>
+  <Accordion title="MSTEST0051 — AssertThrowsShouldContainSingleStatement">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Info |
+    | **Since** | 3.11.0 |
+
+    The lambda passed to `Assert.Throws` or `Assert.ThrowsExactly` contains more than one statement. Only the statement that should throw should be inside the lambda to avoid ambiguity about which statement caused the exception.
+
+    ```csharp
+    // Info: multiple statements in Throws lambda
+    Assert.Throws<ArgumentNullException>(() =>
+    {
+        var x = Prepare();   // which line throws?
+        Process(x);
+    });
+
+    // Preferred:
+    var x = Prepare();
+    Assert.Throws<ArgumentNullException>(() => Process(x));
+    ```
+  </Accordion>
+  <Accordion title="MSTEST0055 — IgnoreStringMethodReturnValue">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.11.0 |
+
+    The return value of a string method (such as `string.Replace`) is discarded. Because strings are immutable, discarding the return value means the operation has no effect.
+  </Accordion>
+  <Accordion title="MSTEST0058 — AvoidAssertsInCatchBlocks">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Info |
+    | **Since** | 4.1.0 |
+
+    An assertion is placed inside a `catch` block. If the assertion fails, it throws a new exception that may hide the original exception being caught.
+  </Accordion>
+</AccordionGroup>
+
+## Data-driven tests
+
+<AccordionGroup>
+  <Accordion title="MSTEST0014 — DataRowShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.3.0 |
+
+    A `[DataRow]` attribute specifies values that do not match the parameter types or count of the test method.
+
+    ```csharp
+    // Warning: 3 values but method has 2 parameters
+    [DataRow(1, 2, 3)]
+    [TestMethod]
+    public void AddTest(int a, int b) { }
+    ```
+  </Accordion>
+  <Accordion title="MSTEST0018 — DynamicDataShouldBeValid">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.6.0 |
+
+    A `[DynamicData]` attribute references a property or method that does not exist, is not accessible, or has the wrong return type.
+  </Accordion>
+  <Accordion title="MSTEST0042 — DuplicateDataRow">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.9.0 |
+
+    The same `[DataRow]` values appear more than once on a test method. Duplicate rows run the same test with identical inputs, which is usually unintentional.
+  </Accordion>
+  <Accordion title="MSTEST0052 — PreferDynamicDataSourceTypeAutoDetect">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.11.0 |
+
+    A `[DynamicData]` attribute explicitly specifies `DynamicDataSourceType.AutoDetect` (or an equivalent outdated style). Omit the source type to let MSTest auto-detect whether the member is a property or method.
+  </Accordion>
+  <Accordion title="MSTEST0043 — UseRetryWithTestMethod">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.9.0 |
+
+    A `[Retry]` attribute is applied to a method that is not a `[TestMethod]`.
+  </Accordion>
+</AccordionGroup>
+
+## Deployment
+
+<AccordionGroup>
+  <Accordion title="MSTEST0035 — UseDeploymentItemWithTestMethodOrTestClass">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.6.0 |
+
+    A `[DeploymentItem]` attribute is applied to a method or type that is not a `[TestMethod]` or `[TestClass]`. The deployment item will have no effect.
+  </Accordion>
+</AccordionGroup>
+
+## Platform and environment
+
+<AccordionGroup>
+  <Accordion title="MSTEST0031 — DoNotUseSystemDescriptionAttribute">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Warning |
+    | **Since** | 3.5.0 |
+
+    `System.ComponentModel.DescriptionAttribute` is applied to a test method instead of the MSTest `[Description]` attribute. The system attribute is not recognized by the MSTest adapter.
+  </Accordion>
+  <Accordion title="MSTEST0045 — UseCooperativeCancellationForTimeout">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Info |
+    | **Since** | 3.10.0 |
+
+    A test method uses `[Timeout]` but does not check `TestContext.CancellationToken`. Cooperative cancellation via the token provides a cleaner shutdown than thread abort.
+  </Accordion>
+  <Accordion title="MSTEST0061 — UseOSConditionAttributeInsteadOfRuntimeCheck">
+    | | |
+    |---|---|
+    | **Category** | Usage |
+    | **Default severity** | Info |
+    | **Since** | 4.1.0 |
+
+    A test method uses `RuntimeInformation.IsOSPlatform(...)` inside the test body to skip logic. Using `[OSConditionAttribute]` (or `[SupportedOSPlatform]`) instead is cleaner and enables the runner to properly skip the test at discovery time.
+  </Accordion>
+</AccordionGroup>
+
+## Design and style (disabled by default)
+
+<AccordionGroup>
+  <Accordion title="MSTEST0019 — PreferTestInitializeOverConstructor">
+    | | |
+    |---|---|
+    | **Category** | Design |
+    | **Default severity** | Disabled |
+    | **Since** | 3.4.0 |
+
+    A `[TestClass]` uses a constructor for setup logic. Using `[TestInitialize]` is the MSTest convention and provides a consistent lifecycle.
+  </Accordion>
+  <Accordion title="MSTEST0020 — PreferConstructorOverTestInitialize">
+    | | |
+    |---|---|
+    | **Category** | Design |
+    | **Default severity** | Disabled |
+    | **Since** | 3.4.0 |
+
+    A `[TestClass]` uses `[TestInitialize]` for setup logic. If you prefer constructor-based initialization (e.g., for DI-friendly patterns), enable this rule to enforce the constructor pattern instead.
+
+    <Note>
+      MSTEST0019 and MSTEST0020 are mutually exclusive. Enable only one of them to express your team's preference.
+    </Note>
+  </Accordion>
+  <Accordion title="MSTEST0021 — PreferDisposeOverTestCleanup">
+    | | |
+    |---|---|
+    | **Category** | Design |
+    | **Default severity** | Disabled |
+    | **Since** | 3.4.0 |
+
+    A `[TestClass]` uses `[TestCleanup]` for teardown logic. Enable this rule to prefer `IDisposable.Dispose` instead.
+  </Accordion>
+  <Accordion title="MSTEST0022 — PreferTestCleanupOverDispose">
+    | | |
+    |---|---|
+    | **Category** | Design |
+    | **Default severity** | Disabled |
+    | **Since** | 3.4.0 |
+
+    A `[TestClass]` implements `IDisposable` for teardown logic. Enable this rule to prefer `[TestCleanup]` instead.
+
+    <Note>
+      MSTEST0021 and MSTEST0022 are mutually exclusive. Enable only one of them.
+    </Note>
+  </Accordion>
+</AccordionGroup>

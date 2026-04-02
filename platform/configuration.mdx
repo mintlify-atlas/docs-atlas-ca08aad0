@@ -1,0 +1,267 @@
+---
+title: "Configuration"
+description: "Understand how Microsoft.Testing.Platform resolves configuration from JSON files, environment variables, and command-line options — and learn how to add custom configuration sources."
+---
+
+Microsoft.Testing.Platform uses a layered configuration system. Values are resolved in the following priority order (highest to lowest):
+
+1. **Environment variables** — set at the OS or CI level
+2. **Command-line arguments** — passed when invoking the test executable
+3. **JSON configuration file** — `<AssemblyName>.testconfig.json` next to the binary, sourced from `testconfig.json` in the project directory
+4. **Defaults** — built-in fallback values (e.g., `TestResults/` in the working directory)
+
+## The testconfig.json file
+
+Place a file named `testconfig.json` in your project directory. When `Microsoft.Testing.Platform.MSBuild` is referenced and `IsTestingPlatformApplication` is `true`, the file is copied to the output directory and renamed to `<AssemblyName>.testconfig.json` automatically at build time.
+
+The file uses a JSON structure with a `platformOptions` root key:
+
+```json
+{
+  "platformOptions": {
+    "resultDirectory": "TestResults",
+    "exitProcessOnUnhandledException": true,
+    "telemetry": {
+      "isDevelopmentRepository": false
+    },
+    "testHostControllersManager": {
+      "singleConnectionNamedPipeServer": {
+        "waitConnectionTimeoutSeconds": 60
+      },
+      "namedPipeClient": {
+        "connectTimeoutSeconds": 30
+      }
+    }
+  }
+}
+```
+
+### Configuration keys
+
+The following keys are defined by the platform under the `platformOptions` namespace:
+
+| JSON key | Description |
+|---|---|
+| `platformOptions:resultDirectory` | Directory where test result files are written. Overridden by `--results-directory` on the command line. |
+| `platformOptions:exitProcessOnUnhandledException` | When `true`, an unhandled exception in any thread terminates the process immediately. Default: `true`. |
+| `platformOptions:telemetry:isDevelopmentRepository` | Mark this project as a development/internal repository to exclude it from telemetry aggregation. |
+| `platformOptions:testHostControllersManager:singleConnectionNamedPipeServer:waitConnectionTimeoutSeconds` | Timeout in seconds for the named-pipe server to wait for a controller connection. |
+| `platformOptions:testHostControllersManager:namedPipeClient:connectTimeoutSeconds` | Timeout in seconds for the named-pipe client to connect to a controller. |
+
+<Note>
+The configuration file is named `testconfig.json` in the project directory and is renamed to `$(AssemblyName).testconfig.json` in the output directory. The suffix `.testconfig.json` is the recognized extension; only files ending in `.testconfig.json` are loaded as configuration sources.
+</Note>
+
+## Passing configuration via command line
+
+Several platform configuration values can also be provided directly on the command line:
+
+```bash
+# Override the results directory
+./MyTests --results-directory /tmp/test-results
+
+# Point to a specific config file
+./MyTests --config-file ./ci.testconfig.json
+
+# Combine multiple options
+./MyTests --results-directory /tmp/results --config-file ./ci.testconfig.json --timeout 5m
+```
+
+The `--config-file` option accepts an absolute or relative path to any `.testconfig.json` file. The file must exist; the platform validates it at startup and reports an error if not found.
+
+## Environment variables
+
+Platform behavior can also be controlled through environment variables. Environment variable settings take precedence over both the config file and command-line arguments for the values they affect:
+
+| Environment variable | Description |
+|---|---|
+| `TESTINGPLATFORM_DIAGNOSTIC` | Set to `1` to enable diagnostic file logging; `0` to disable even when `--diagnostic` is passed on the command line. |
+| `TESTINGPLATFORM_DIAGNOSTIC_VERBOSITY` | Override log verbosity: `Trace`, `Debug`, `Information`, `Warning`, `Error`, or `Critical`. |
+| `TESTINGPLATFORM_DIAGNOSTIC_OUTPUT_DIRECTORY` | Override the directory for diagnostic log files. |
+| `TESTINGPLATFORM_DIAGNOSTIC_OUTPUT_FILEPREFIX` | Override the prefix of diagnostic log file names. |
+| `TESTINGPLATFORM_DIAGNOSTIC_FILELOGGER_SYNCHRONOUSWRITE` | Set to `1` to write log entries synchronously (useful for crash analysis). |
+| `TESTINGPLATFORM_TELEMETRY_OPTOUT` | Set to `1` to opt out of telemetry collection. |
+| `DOTNET_CLI_TELEMETRY_OPTOUT` | Standard .NET CLI telemetry opt-out; also recognized by MTP. |
+| `TESTINGPLATFORM_NOBANNER` | Set to `1` to suppress the platform banner on startup. |
+| `TESTINGPLATFORM_EXITCODE_IGNORE` | Comma-separated list of exit codes to treat as success. |
+| `TESTINGPLATFORM_DEFAULT_HANG_TIMEOUT` | Default hang detection timeout. |
+| `TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION` | Override `exitProcessOnUnhandledException` at the environment level. |
+
+### Docker / container defaults
+
+When publishing a container image with `dotnet publish --target:PublishContainer`, `Microsoft.Testing.Platform.MSBuild` automatically injects:
+
+```
+ContainerEnvironmentVariable: platformOptions__resultDirectory = /tmp/TestResults
+```
+
+This ensures test results are written to a writable location inside the container. Environment variable keys use `__` (double underscore) as a hierarchy separator instead of `:`.
+
+## The IConfiguration interface
+
+Extensions and test frameworks access configuration through the `IConfiguration` service, which is available from the `IServiceProvider`:
+
+```csharp
+public interface IConfiguration
+{
+    // Returns the string value for the given key, or null if not set.
+    string? this[string key] { get; }
+}
+```
+
+Helper extension methods simplify access to common keys:
+
+```csharp
+using Microsoft.Testing.Platform.Configurations;
+
+// Get the resolved test results directory (accounts for command-line override)
+string resultsDir = configuration.GetTestResultDirectory();
+
+// Get the current working directory
+string cwd = configuration.GetCurrentWorkingDirectory();
+
+// Read any arbitrary key
+string? myValue = configuration["myExtension:mySetting"];
+```
+
+## Adding a custom configuration source
+
+You can inject additional configuration providers using `IConfigurationManager` on the builder. This API is currently experimental (annotated `[Experimental("TPEXP")]`).
+
+### Interfaces
+
+```csharp
+// Register a factory for your configuration source on the builder.
+[Experimental("TPEXP")]
+public interface IConfigurationManager
+{
+    void AddConfigurationSource(Func<IConfigurationSource> source);
+}
+
+// Implement to describe and build your provider.
+[Experimental("TPEXP")]
+public interface IConfigurationSource : IExtension
+{
+    // Lower numbers are consulted first.
+    int Order { get; }
+
+    Task<IConfigurationProvider> BuildAsync(CommandLineParseResult commandLineParseResult);
+}
+
+// Implement to supply values.
+[Experimental("TPEXP")]
+public interface IConfigurationProvider
+{
+    Task LoadAsync();
+    bool TryGet(string key, out string? value);
+}
+```
+
+### Example: reading from an external JSON file
+
+```csharp
+using Microsoft.Testing.Platform.Builder;
+using Microsoft.Testing.Platform.Configurations;
+using Microsoft.Testing.Platform.CommandLine;
+using Microsoft.Testing.Platform.Extensions;
+
+// Register on the builder (before BuildAsync):
+builder.Configuration.AddConfigurationSource(() => new RemoteConfigSource());
+
+// ---
+
+internal sealed class RemoteConfigSource : IConfigurationSource
+{
+    public string Uid => "remote-config";
+    public string Version => "1.0.0";
+    public string DisplayName => "Remote configuration";
+    public string Description => "Loads settings from a shared JSON file.";
+
+    // A lower Order value is consulted before higher values.
+    // Command-line and env-var providers use order 0 and 1 respectively.
+    public int Order => 10;
+
+    public Task<bool> IsEnabledAsync() => Task.FromResult(true);
+
+    public Task<IConfigurationProvider> BuildAsync(CommandLineParseResult parseResult)
+        => Task.FromResult<IConfigurationProvider>(new RemoteConfigProvider());
+}
+
+internal sealed class RemoteConfigProvider : IConfigurationProvider
+{
+    private readonly Dictionary<string, string> _values = new();
+
+    public async Task LoadAsync()
+    {
+        // Load from any source: file, network, secret store, etc.
+        string json = await File.ReadAllTextAsync("/shared/config/myapp.json");
+        // Parse and populate _values...
+    }
+
+    public bool TryGet(string key, out string? value)
+        => _values.TryGetValue(key, out value);
+}
+```
+
+## Complete configuration file example
+
+The following shows a fully populated `testconfig.json` for a project that uses custom timeout settings, disables telemetry in development, and changes the default results location:
+
+```json
+{
+  "platformOptions": {
+    "resultDirectory": "artifacts/test-results",
+    "exitProcessOnUnhandledException": true,
+    "telemetry": {
+      "isDevelopmentRepository": true
+    },
+    "testHostControllersManager": {
+      "singleConnectionNamedPipeServer": {
+        "waitConnectionTimeoutSeconds": 120
+      },
+      "namedPipeClient": {
+        "connectTimeoutSeconds": 60
+      }
+    }
+  }
+}
+```
+
+<Tip>
+Place `testconfig.json` in the project root. The MSBuild task renames it to `$(AssemblyName).testconfig.json` in the output directory. There is no need to include `<CopyToOutputDirectory>` in the project file — the task handles copying.
+</Tip>
+
+## Disabling telemetry
+
+Telemetry collection is enabled by default. To opt out:
+
+<Tabs>
+  <Tab title="TestApplicationOptions (code)">
+    ```csharp
+    var options = new TestApplicationOptions
+    {
+        EnableTelemetry = false,
+    };
+
+    ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args, options);
+    ```
+  </Tab>
+  <Tab title="Environment variable">
+    ```bash
+    export TESTINGPLATFORM_TELEMETRY_OPTOUT=1
+    # or
+    export DOTNET_CLI_TELEMETRY_OPTOUT=1
+    ```
+  </Tab>
+  <Tab title="testconfig.json">
+    ```json
+    {
+      "platformOptions": {
+        "telemetry": {
+          "isDevelopmentRepository": true
+        }
+      }
+    }
+    ```
+  </Tab>
+</Tabs>

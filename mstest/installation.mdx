@@ -1,0 +1,177 @@
+---
+title: "Installation"
+description: "Add MSTest to your .NET project using the dotnet CLI, PackageReference, or the MSTest.Sdk project SDK."
+---
+
+MSTest is distributed as NuGet packages. There are three ways to add MSTest to a project, ranging from the most minimal (MSTest.Sdk) to the most explicit (individual package references).
+
+## Option 1: MSTest.Sdk (recommended)
+
+`MSTest.Sdk` is an [MSBuild Project SDK](https://learn.microsoft.com/visualstudio/msbuild/how-to-use-project-sdk) that replaces `Microsoft.NET.Sdk` as the project's top-level SDK. It automatically includes all required MSTest packages and configures the project as a test application, resulting in the shortest possible `.csproj`:
+
+```xml MyTests.csproj
+<Project Sdk="MSTest.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>
+```
+
+You do not need to declare `MSTest.TestFramework`, `MSTest.TestAdapter`, `MSTest.Analyzers`, or `Microsoft.NET.Test.Sdk` explicitly — `MSTest.Sdk` pulls them all in.
+
+### Specifying the SDK version
+
+You can pin the SDK version directly in the `Sdk` attribute:
+
+```xml
+<Project Sdk="MSTest.Sdk/3.6.0">
+```
+
+Or use a `global.json` file at the repository root to control the version across all projects:
+
+```json global.json
+{
+  "msbuild-sdks": {
+    "MSTest.Sdk": "3.6.0"
+  }
+}
+```
+
+### MSTest runner vs VSTest
+
+By default, `MSTest.Sdk` configures the project to use the **Microsoft.Testing.Platform** (MSTest runner), which is faster than VSTest and supports self-contained test binaries. To use VSTest instead, set `UseVSTest`:
+
+```xml
+<Project Sdk="MSTest.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <UseVSTest>true</UseVSTest>
+  </PropertyGroup>
+</Project>
+```
+
+### Optional features
+
+`MSTest.Sdk` exposes opt-in properties to add additional dependencies:
+
+```xml
+<PropertyGroup>
+  <!-- Enable Playwright test support -->
+  <EnablePlaywright>true</EnablePlaywright>
+
+  <!-- Enable .NET Aspire integration testing -->
+  <EnableAspireTesting>true</EnableAspireTesting>
+</PropertyGroup>
+```
+
+## Option 2: MSTest meta-package
+
+The `MSTest` meta-package is the simplest way to add MSTest when you want to keep using `Microsoft.NET.Sdk`. It bundles `MSTest.TestFramework`, `MSTest.TestAdapter`, and `MSTest.Analyzers` into a single reference:
+
+<CodeGroup>
+
+```bash dotnet CLI
+dotnet add package MSTest
+dotnet add package Microsoft.NET.Test.Sdk
+```
+
+```xml .csproj
+<ItemGroup>
+  <PackageReference Include="MSTest" Version="3.*" />
+  <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
+</ItemGroup>
+```
+
+</CodeGroup>
+
+A complete project file using the meta-package and the MSTest runner looks like this:
+
+```xml MyTests.csproj
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- Enable the MSTest runner (opt-in) -->
+    <EnableMSTestRunner>true</EnableMSTestRunner>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MSTest" Version="3.*" />
+  </ItemGroup>
+
+</Project>
+```
+
+<Note>
+When using `EnableMSTestRunner`, `Microsoft.NET.Test.Sdk` is not required. If you omit `EnableMSTestRunner`, keep `Microsoft.NET.Test.Sdk` to use VSTest as the runner.
+</Note>
+
+## Option 3: Individual packages
+
+For maximum control over what is installed, reference each package separately:
+
+<CodeGroup>
+
+```bash dotnet CLI
+dotnet add package MSTest.TestFramework
+dotnet add package MSTest.TestAdapter
+dotnet add package MSTest.Analyzers
+dotnet add package Microsoft.NET.Test.Sdk
+```
+
+```xml .csproj
+<ItemGroup>
+  <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.*" />
+  <PackageReference Include="MSTest.TestFramework" Version="3.*" />
+  <PackageReference Include="MSTest.TestAdapter" Version="3.*" />
+  <PackageReference Include="MSTest.Analyzers" Version="3.*" />
+</ItemGroup>
+```
+
+</CodeGroup>
+
+### Package descriptions
+
+| Package | Purpose |
+|---------|---------|
+| `MSTest.TestFramework` | Core libraries: `[TestClass]`, `[TestMethod]`, `Assert`, `CollectionAssert`, `StringAssert`, and all other test-authoring APIs. |
+| `MSTest.TestAdapter` | VSTest adapter that discovers and executes MSTest tests in Visual Studio, `dotnet test`, and CI pipelines. |
+| `MSTest.Analyzers` | Roslyn static analyzers that flag common mistakes (missing `[TestClass]`, non-public test methods, etc.) as build warnings or errors. |
+| `Microsoft.NET.Test.Sdk` | VSTest infrastructure package required when running with VSTest. Not needed when using `EnableMSTestRunner`. |
+
+## Comparing approaches
+
+| | `MSTest.Sdk` | `MSTest` meta-package | Individual packages |
+|---|:---:|:---:|:---:|
+| Minimal project file | Yes | No | No |
+| Explicit package control | No | No | Yes |
+| Auto-configures runner | Yes | No | No |
+| Works with Central Package Management | Yes | Yes | Yes |
+
+## Preview and dogfood packages
+
+Stable releases are published to [nuget.org](https://www.nuget.org/packages/MSTest). Preview releases (`-preview` suffix) are also on nuget.org. Dogfood builds from CI are published to a separate Azure Artifacts feed.
+
+<Note>
+To consume dogfood builds, add a `NuGet.config` to your repository root pointing at the Azure Artifacts feed:
+
+```xml NuGet.config
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <add key="mstest-dogfood"
+         value="https://dnceng.pkgs.visualstudio.com/public/_packaging/test-tools/nuget/v3/index.json" />
+  </packageSources>
+</configuration>
+```
+
+Dogfood builds should not be used in production.
+</Note>

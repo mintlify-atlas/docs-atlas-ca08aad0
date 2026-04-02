@@ -1,0 +1,208 @@
+---
+title: "OpenTelemetry integration"
+description: "Export test execution traces and metrics to any OpenTelemetry-compatible backend using Microsoft.Testing.Extensions.OpenTelemetry."
+---
+
+`Microsoft.Testing.Extensions.OpenTelemetry` instruments Microsoft.Testing.Platform with the OpenTelemetry .NET SDK, emitting distributed traces and metrics that describe the progress and outcome of your test runs. You configure which exporters receive the data — OTLP, Prometheus, console, Jaeger, or any other exporter from the OpenTelemetry ecosystem.
+
+<Warning>
+This extension is marked `[Experimental("TPEXP")]`. The API surface may change in future releases. Suppress diagnostic `TPEXP` if you need to suppress the compiler warning.
+</Warning>
+
+## Installation
+
+```bash
+dotnet add package Microsoft.Testing.Extensions.OpenTelemetry
+```
+
+You also need at least one OpenTelemetry exporter. For OTLP (the standard protocol used by Jaeger, Tempo, and most collectors):
+
+```bash
+dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol
+```
+
+## Registration
+
+Call `AddOpenTelemetryProvider()` on the builder. Pass optional delegate parameters to configure tracing and/or metrics:
+
+```csharp
+using Microsoft.Testing.Extensions;
+using Microsoft.Testing.Platform.Builder;
+using OpenTelemetry.Trace;
+using OpenTelemetry.Metrics;
+
+ITestApplicationBuilder builder = await TestApplication.CreateBuilderAsync(args);
+
+builder.RegisterTestFramework(/* ... */);
+
+#pragma warning disable TPEXP
+builder.AddOpenTelemetryProvider(
+    withTracing: tracing => tracing
+        .AddTestingPlatformInstrumentation()
+        .AddOtlpExporter(),
+    withMetrics: metrics => metrics
+        .AddTestingPlatformInstrumentation()
+        .AddOtlpExporter());
+#pragma warning restore TPEXP
+
+using ITestApplication app = await builder.BuildAsync();
+return await app.RunAsync();
+```
+
+The extension method signatures on `OpenTelemetryProviderExtensions`:
+
+```csharp
+[Experimental("TPEXP", UrlFormat = "https://aka.ms/testingplatform/diagnostics#{0}")]
+public static class OpenTelemetryProviderExtensions
+{
+    // Registers the OpenTelemetry provider with optional tracing and metrics configuration.
+    public static void AddOpenTelemetryProvider(
+        this ITestApplicationBuilder builder,
+        Action<TracerProviderBuilder>? withTracing = null,
+        Action<MeterProviderBuilder>? withMetrics = null);
+
+    // Adds the Microsoft.Testing.Platform activity source to a TracerProviderBuilder.
+    public static TracerProviderBuilder AddTestingPlatformInstrumentation(
+        this TracerProviderBuilder builder);
+
+    // Adds the Microsoft.Testing.Platform meter to a MeterProviderBuilder.
+    public static MeterProviderBuilder AddTestingPlatformInstrumentation(
+        this MeterProviderBuilder builder);
+}
+```
+
+## What telemetry is emitted
+
+The extension instruments the platform using two named sources:
+
+| Source type | Name |
+|---|---|
+| Activity source (traces) | `Microsoft.Testing.Platform` |
+| Meter (metrics) | `Microsoft.Testing.Platform` |
+
+Both sources use the platform version as their instrument version.
+
+### Traces
+
+Traces describe the lifecycle of a test session and individual test executions. Each span in the trace corresponds to an operation performed by the platform — session initialization, test discovery, test execution, and cleanup. Spans carry standard OpenTelemetry attributes (status, duration, error information).
+
+### Metrics
+
+Metrics capture aggregate statistics about the test run: counts of passed, failed, and skipped tests; session duration; and similar run-level measurements. These are exposed as OpenTelemetry counters and histograms using the `Microsoft.Testing.Platform` meter.
+
+## Configuration
+
+### OTLP exporter endpoint
+
+Set the OTLP endpoint via the standard OpenTelemetry environment variable or in code:
+
+```bash
+# Send to a local OpenTelemetry Collector or Jaeger instance
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
+dotnet run -- # no special flags needed — telemetry is active whenever the extension is registered
+```
+
+Or configure the endpoint in code:
+
+```csharp
+builder.AddOpenTelemetryProvider(
+    withTracing: tracing => tracing
+        .AddTestingPlatformInstrumentation()
+        .AddOtlpExporter(opt =>
+        {
+            opt.Endpoint = new Uri("http://localhost:4317");
+            opt.Protocol = OpenTelemetry.Exporter.OtlpExportProtocol.Grpc;
+        }));
+```
+
+### Console exporter (development)
+
+For local development or debugging you can use the console exporter instead of OTLP:
+
+```bash
+dotnet add package OpenTelemetry.Exporter.Console
+```
+
+```csharp
+builder.AddOpenTelemetryProvider(
+    withTracing: tracing => tracing
+        .AddTestingPlatformInstrumentation()
+        .AddConsoleExporter());
+```
+
+## Jaeger integration
+
+<Steps>
+  <Step title="Start Jaeger locally">
+    ```bash
+    docker run -d --name jaeger \
+      -p 16686:16686 \
+      -p 4317:4317 \
+      jaegertracing/all-in-one:latest
+    ```
+  </Step>
+  <Step title="Install OTLP exporter">
+    ```bash
+    dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol
+    ```
+  </Step>
+  <Step title="Register the provider">
+    ```csharp
+    builder.AddOpenTelemetryProvider(
+        withTracing: tracing => tracing
+            .AddTestingPlatformInstrumentation()
+            .AddOtlpExporter(opt =>
+                opt.Endpoint = new Uri("http://localhost:4317")));
+    ```
+  </Step>
+  <Step title="Run tests and view traces">
+    ```bash
+    dotnet run
+    ```
+    Open `http://localhost:16686` in your browser and search for the service name `Microsoft.Testing.Platform` to browse spans.
+  </Step>
+</Steps>
+
+## Prometheus metrics
+
+To expose metrics for a Prometheus scrape endpoint, use the Prometheus exporter:
+
+```bash
+dotnet add package OpenTelemetry.Exporter.Prometheus.HttpListener
+```
+
+```csharp
+builder.AddOpenTelemetryProvider(
+    withMetrics: metrics => metrics
+        .AddTestingPlatformInstrumentation()
+        .AddPrometheusHttpListener(opt =>
+            opt.UriPrefixes = ["http://localhost:9464/"]));
+```
+
+Prometheus can then scrape `http://localhost:9464/metrics` during the test run.
+
+## Resource attributes
+
+Set standard OpenTelemetry resource attributes to identify your service in the backend:
+
+```bash
+export OTEL_SERVICE_NAME=MyProject.Tests
+export OTEL_RESOURCE_ATTRIBUTES=deployment.environment=ci,team=platform
+dotnet run
+```
+
+Or configure them in code using the `OpenTelemetry.Resources` package:
+
+```csharp
+using OpenTelemetry.Resources;
+
+builder.AddOpenTelemetryProvider(
+    withTracing: tracing => tracing
+        .AddTestingPlatformInstrumentation()
+        .SetResourceBuilder(ResourceBuilder.CreateDefault()
+            .AddService("MyProject.Tests", serviceVersion: "1.0.0")
+            .AddAttributes(new[] {
+                new KeyValuePair<string, object>("deployment.environment", "ci"),
+            }))
+        .AddOtlpExporter());
+```
